@@ -13,10 +13,12 @@ local RunService = game:GetService('RunService')
 local Config = require(script.Parent.Parent.Config)
 local State = require(script.Parent.Parent.Core.State)
 local Types = require(script.Parent.Parent.Types)
-local Geometry = require(script.Parent.Parent.Utils.Geometry)
+local LinearBVH = require(script.Parent.Parent.Utils.LinearBVH)
 local Log = require(script.Parent.Parent.Utils.Log)
+local ZoneShapes = require(script.Parent.Parent.Core.ZoneShapes)
 
-local isPointInShape = Geometry.isPointInShape
+local queryPoint = LinearBVH.queryPoint
+local leafContainsPoint = ZoneShapes.leafContainsPoint
 
 local hasAttachedMap = {} :: { [number]: boolean }
 local hasSubscribedMap = {} :: { [number]: boolean }
@@ -25,16 +27,11 @@ local dirtyProfiles = State.dirtyProfiles
 local dirtyTopology = State.dirtyTopology
 local zoneAttachedObservers = State.zoneAttachedObservers
 
-local staticCFrames = State.staticCFrames
-local staticHalfSizes = State.staticHalfSizes
-local staticTypes = State.staticTypes
-local staticMeshes = State.staticMeshes
-local dynamicCFrames = State.dynamicCFrames
-local dynamicHalfSizes = State.dynamicHalfSizes
-local dynamicTypes = State.dynamicTypes
-local dynamicMeshes = State.dynamicMeshes
 local dynamicTree = State.dynamicTree
 local staticTree = State.staticTree
+
+local queryHits = {} :: { number }
+local queryTrees = { dynamicTree, staticTree }
 
 local IS_CLIENT = RunService:IsClient()
 
@@ -195,7 +192,6 @@ function Observer.new<T>(config: {
 		end
 	end
 
-	-- If a user passes a table, the warning is suppressed
 	local explicitlyPassedZones = config and config.zones ~= nil
 	local explicitlyPassedGroups = config and config.groups ~= nil
 
@@ -206,12 +202,10 @@ function Observer.new<T>(config: {
 		local creationTrace = debug.traceback('', 2)
 
 		task.defer(function()
-			-- Ensure the observer wasn't destroyed or disabled
 			if not State.observerIdToObserverObj[id] or not self:isEnabled() then
 				return
 			end
 
-			-- Check if :attach() or :subscribe() was used instead
 			if missingZones and not hasAttachedMap[id] then
 				Log.warn('Observer %d has no attached zones. It will not detect spatial queries.', creationTrace, id)
 			end
@@ -1104,80 +1098,21 @@ end
 	@return boolean
 ]=]
 function Observer.isPointInside(self: Types.InternalObserver, position: Vector3): boolean
-	local px, py, pz = position.X, position.Y, position.Z
 	local observerId = self.id
 
-	local nodes = dynamicTree.nodes
-	local index = 1
-	local count = dynamicTree.count
-	while index <= count do
-		local node = nodes[index]
-		local min, max = node.min, node.max
+	for _, tree in queryTrees do
+		local hitCount = queryPoint(tree, position, queryHits)
+		for i = 1, hitCount do
+			local hitId = queryHits[i]
 
-		if px < min.X or px > max.X or py < min.Y or py > max.Y or pz < min.Z or pz > max.Z then
-			index = node.skipIndex
-			continue
-		end
+			local observers = zoneAttachedObservers[hitId]
+			if not observers or not table.find(observers, observerId) then
+				continue
+			end
 
-		local hitId = node.id
-		index += 1
-
-		if hitId == 0 then
-			continue
-		end
-
-		local observers = zoneAttachedObservers[hitId]
-		if not observers or not table.find(observers, observerId) then
-			continue
-		end
-
-		if
-			isPointInShape(
-				position,
-				dynamicCFrames[hitId],
-				dynamicHalfSizes[hitId],
-				dynamicTypes[hitId],
-				dynamicMeshes[hitId]
-			)
-		then
-			return true
-		end
-	end
-
-	nodes = staticTree.nodes
-	index = 1
-	count = staticTree.count
-	while index <= count do
-		local node = nodes[index]
-		local min, max = node.min, node.max
-
-		if px < min.X or px > max.X or py < min.Y or py > max.Y or pz < min.Z or pz > max.Z then
-			index = node.skipIndex
-			continue
-		end
-
-		local hitId = node.id
-		index += 1
-
-		if hitId == 0 then
-			continue
-		end
-
-		local observers = zoneAttachedObservers[hitId]
-		if not observers or not table.find(observers, observerId) then
-			continue
-		end
-
-		if
-			isPointInShape(
-				position,
-				staticCFrames[hitId],
-				staticHalfSizes[hitId],
-				staticTypes[hitId],
-				staticMeshes[hitId]
-			)
-		then
-			return true
+			if leafContainsPoint(hitId, position) then
+				return true
+			end
 		end
 	end
 
@@ -1290,12 +1225,12 @@ end
 ]=]
 function Observer.getZones(self: Types.InternalObserver): { Types.Zone }
 	local results = {}
-	for zoneId, attachedList in State.zoneAttachedObservers do
+	for slot, attachedList in State.zoneAttachedObservers do
 		if not table.find(attachedList, self.id) then
 			continue
 		end
 
-		local zone = State.zoneIdToZoneObj[zoneId]
+		local zone = State.zoneSlotToZoneObj[slot]
 		if zone then
 			table.insert(results, zone)
 		end
@@ -1406,15 +1341,15 @@ end
 	@return () -> Zone?
 ]=]
 function Observer.iterZones(self: Types.InternalObserver): () -> Types.Zone?
-	local zoneId: number?
+	local slot: number?
 	local attachedList: { number }
 	local observerId = self.id
 
 	return function(): Types.Zone?
 		while true do
-			zoneId, attachedList = next(zoneAttachedObservers, zoneId)
+			slot, attachedList = next(zoneAttachedObservers, slot)
 
-			if not zoneId then
+			if not slot then
 				return nil
 			end
 
@@ -1422,7 +1357,7 @@ function Observer.iterZones(self: Types.InternalObserver): () -> Types.Zone?
 				continue
 			end
 
-			local zone = State.zoneIdToZoneObj[zoneId :: number]
+			local zone = State.zoneSlotToZoneObj[slot :: number]
 			if zone then
 				return zone
 			end
@@ -1471,7 +1406,7 @@ end
 	@return () -> (Entity?, Zone?)
 ]=]
 function Observer.iterEntitiesInside(self: Types.InternalObserver): () -> (any?, Types.Zone?)
-	local entities = (State.observerTrackingEntities[self.id] or {}) :: { [Types.Entity]: boolean }
+	local entities = (State.observerTrackingEntities[self.id] or {}) :: { [Types.Entity]: number }
 	local entity: Types.Entity?
 	local observerId = self.id
 
@@ -1507,7 +1442,7 @@ end
 	@return () -> (Player?, Zone?)
 ]=]
 function Observer.iterPlayersInside(self: Types.InternalObserver): () -> (Player?, Types.Zone?)
-	local entities = (State.observerTrackingEntities[self.id] or {}) :: { [Types.Entity]: boolean }
+	local entities = (State.observerTrackingEntities[self.id] or {}) :: { [Types.Entity]: number }
 	local entity: Types.Entity?
 	local observerId = self.id
 
@@ -1669,7 +1604,7 @@ function Observer.destroy(self: Types.InternalObserver): ()
 		observers[id] = nil
 	end
 
-	for _, attachedList in State.zoneAttachedObservers do
+	for slot, attachedList in State.zoneAttachedObservers do
 		local idx = table.find(attachedList, id)
 		if idx then
 			local lastIdx = #attachedList
@@ -1677,6 +1612,7 @@ function Observer.destroy(self: Types.InternalObserver): ()
 				attachedList[idx] = attachedList[lastIdx]
 			end
 			attachedList[lastIdx] = nil
+			State.zoneSoleObserver[slot] = if #attachedList == 1 then attachedList[1] else nil
 		end
 	end
 

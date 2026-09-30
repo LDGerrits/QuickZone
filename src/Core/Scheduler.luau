@@ -6,24 +6,26 @@ local RunService = game:GetService('RunService')
 
 local Config = require(script.Parent.Parent.Config)
 local Types = require(script.Parent.Parent.Types)
-local Geometry = require(script.Parent.Parent.Utils.Geometry)
 local LinearBVH = require(script.Parent.Parent.Utils.LinearBVH)
 local Log = require(script.Parent.Parent.Utils.Log)
 local State = require(script.Parent.State)
+local ZoneShapes = require(script.Parent.ZoneShapes)
+local ZoneChanges = require(script.Parent.ZoneChanges)
 
 local queryPoint = LinearBVH.queryPoint
-local isPointInShape = Geometry.isPointInShape
+local touches = ZoneChanges.touches
+local containsPoint = ZoneShapes.containsPoint
 
 local staticCFrames = State.staticCFrames
-local staticHalfSizes = State.staticHalfSizes
-local staticTypes = State.staticTypes
-local staticMeshes = State.staticMeshes
 local dynamicCFrames = State.dynamicCFrames
-local dynamicHalfSizes = State.dynamicHalfSizes
-local dynamicTypes = State.dynamicTypes
-local dynamicMeshes = State.dynamicMeshes
+local shapeBoundsMin = State.shapeBoundsMin
+local shapeBoundsMax = State.shapeBoundsMax
+local shapePositions = State.shapePositions
+local treeExact = State.treeExact
 local zoneIdToZoneObj = State.zoneIdToZoneObj
+local zoneSlotIds = State.zoneSlotIds
 local zoneAttachedObservers = State.zoneAttachedObservers
+local zoneSoleObserver = State.zoneSoleObserver
 local autoSyncZones = State.autoSyncZones
 
 local observerPriorityMap = State.observerPriorityMap
@@ -48,8 +50,10 @@ local dirtyTopology = State.dirtyTopology
 
 local staticTree = State.staticTree
 local dynamicTree = State.dynamicTree
+local staticChanges = State.staticChanges
+local dynamicChanges = State.dynamicChanges
 
-local ctx_pos: Vector3
+local ctx_hits = table.create(64) :: { number }
 local ctx_cCount: number = 0
 local ctx_highestWin: number
 local ctx_candidatePriority = table.create(16) :: { [number]: number }
@@ -65,7 +69,7 @@ local autoUpdateConnection: RBXScriptConnection?
 
 local bucketList = State.bucketList
 local buckets = State.buckets
-local nextBucketIndex = 1 -- Round-robin pointer
+local nextBucketIndex = 1
 local bucketLastProcessedIndex = {} :: { [number]: number }
 local BUDGET_CHECK = 32
 
@@ -82,7 +86,6 @@ local function processProfileChange(entity: Types.Entity)
 		return
 	end
 
-	-- Track linked observers for quick lookup in hot loop
 	local linkedObservers = entityToObservers[entity]
 	if linkedObservers then
 		table.clear(linkedObservers)
@@ -93,7 +96,6 @@ local function processProfileChange(entity: Types.Entity)
 	local minPrecSq = math.huge
 	local maxRate = 0
 
-	-- Find the highest settings across all subscribed observers
 	for groupId, _ in groups do
 		local observers = groupToObservers[groupId]
 		if not observers then
@@ -118,16 +120,13 @@ local function processProfileChange(entity: Types.Entity)
 	local data = entityData[entity]
 	local currentRate = data.updateRate
 
-	-- Swap buckets
 	if currentRate ~= maxRate then
-		-- Remove from old bucket
 		if currentRate and currentRate > 0 and buckets[currentRate] then
 			local oldBucket = buckets[currentRate]
 			local idx = data.bucketIndex
 			local maxEntities = #oldBucket
 			local lastEntity = oldBucket[maxEntities]
 
-			-- We swap and then pop to avoid shifting all entities down
 			if idx ~= maxEntities then
 				oldBucket[idx] = lastEntity
 				if entityData[lastEntity] then
@@ -137,7 +136,6 @@ local function processProfileChange(entity: Types.Entity)
 
 			oldBucket[maxEntities] = nil
 
-			-- If the bucket is now empty, remove it and update the bucket list
 			if #oldBucket == 0 then
 				buckets[currentRate] = nil
 				local listIdx = table.find(bucketList, currentRate)
@@ -147,7 +145,6 @@ local function processProfileChange(entity: Types.Entity)
 			end
 		end
 
-		-- Add to new bucket
 		if maxRate > 0 then
 			if not buckets[maxRate] then
 				buckets[maxRate] = {}
@@ -162,7 +159,7 @@ local function processProfileChange(entity: Types.Entity)
 			newBucket[newIdx] = entity
 			data.bucketIndex = newIdx
 		else
-			data.bucketIndex = 0 -- Entity is not in a bucket, so no processing
+			data.bucketIndex = 0
 		end
 
 		data.updateRate = maxRate
@@ -204,65 +201,68 @@ local function processTopologyChange(entity: Types.Entity)
 	data.needsDynamic = needsDynamic
 end
 
-local function processZoneHit(zoneId: number)
-	local observers = zoneAttachedObservers[zoneId]
+local function processObserverHit(observerId: number, zoneId: number)
+	if not ctx_linkedObservers[observerId] or observerEnabled[observerId] == false then
+		return
+	end
+
+	local currentPriority = ctx_candidatePriority[observerId]
+	local priority = observerPriorityMap[observerId] or 0
+
+	if not currentPriority then
+		ctx_cCount += 1
+		ctx_candidateList[ctx_cCount] = observerId
+		ctx_candidateIndex[observerId] = zoneId
+		ctx_candidatePriority[observerId] = priority
+
+		if priority > ctx_highestWin then
+			ctx_highestWin = priority
+		end
+	elseif priority > currentPriority then
+		ctx_candidateIndex[observerId] = zoneId
+		ctx_candidatePriority[observerId] = priority
+
+		if priority > ctx_highestWin then
+			ctx_highestWin = priority
+		end
+	elseif priority == currentPriority and ctx_currentMemberships[observerId] == zoneId then
+		ctx_candidateIndex[observerId] = zoneId
+	end
+end
+
+local function processZoneHit(slot: number)
+	local observers = zoneAttachedObservers[slot]
 	if not observers then
 		return
 	end
 
+	local zoneId = zoneSlotIds[slot]
 	for _, observerId in observers do
-		if ctx_linkedObservers[observerId] and observerEnabled[observerId] ~= false then
-			local currentPriority = ctx_candidatePriority[observerId]
-			local priority = observerPriorityMap[observerId] or 0
+		processObserverHit(observerId, zoneId)
+	end
+end
 
-			if not currentPriority then -- First hit
-				ctx_cCount += 1
-				ctx_candidateList[ctx_cCount] = observerId
-				ctx_candidateIndex[observerId] = zoneId
-				ctx_candidatePriority[observerId] = priority
+local function queryTree(tree: Types.Tree, position: Vector3)
+	local hitCount = queryPoint(tree, position, ctx_hits)
+	for i = 1, hitCount do
+		local slot = ctx_hits[i]
+		local observerId = zoneSoleObserver[slot]
 
-				if priority > ctx_highestWin then
-					ctx_highestWin = priority
+		if observerId then
+			if ctx_candidatePriority[observerId] ~= nil then
+				if ctx_currentMemberships[observerId] ~= zoneSlotIds[slot] then
+					continue
 				end
-			elseif priority > currentPriority then -- Override previous hits
-				ctx_candidateIndex[observerId] = zoneId
-				ctx_candidatePriority[observerId] = priority
-
-				if priority > ctx_highestWin then
-					ctx_highestWin = priority
-				end
-			elseif priority == currentPriority and ctx_currentMemberships[observerId] == zoneId then -- Sticky behavior
-				ctx_candidateIndex[observerId] = zoneId
+			elseif not ctx_linkedObservers[observerId] then
+				continue
 			end
+
+			if treeExact[slot] or containsPoint(slot, position) then
+				processObserverHit(observerId, zoneSlotIds[slot])
+			end
+		elseif treeExact[slot] or containsPoint(slot, position) then
+			processZoneHit(slot)
 		end
-	end
-end
-
-local function queryCallbackStatic(zoneId: number)
-	if
-		isPointInShape(
-			ctx_pos,
-			staticCFrames[zoneId],
-			staticHalfSizes[zoneId],
-			staticTypes[zoneId],
-			staticMeshes[zoneId]
-		)
-	then
-		processZoneHit(zoneId)
-	end
-end
-
-local function queryCallbackDynamic(zoneId: number)
-	if
-		isPointInShape(
-			ctx_pos,
-			dynamicCFrames[zoneId],
-			dynamicHalfSizes[zoneId],
-			dynamicTypes[zoneId],
-			dynamicMeshes[zoneId]
-		)
-	then
-		processZoneHit(zoneId)
 	end
 end
 
@@ -289,7 +289,6 @@ local Scheduler = {}
 function Scheduler.update(dt: number)
 	local start = os.clock()
 
-	-- Route entities that have changed groups or observers since the last update
 	for entity, _ in dirtyProfiles do
 		dirtyProfiles[entity] = nil
 		if entityData[entity] then
@@ -297,8 +296,6 @@ function Scheduler.update(dt: number)
 		end
 	end
 
-	-- Route entities of which the topology changed
-	-- Must be after profile change
 	for entity, _ in dirtyTopology do
 		dirtyTopology[entity] = nil
 		if entityData[entity] then
@@ -306,7 +303,6 @@ function Scheduler.update(dt: number)
 		end
 	end
 
-	-- Auto-sync zone positions if enabled
 	if autoSyncRate > 0 then
 		local syncInterval = 1 / autoSyncRate
 		autoSyncTimer += dt
@@ -315,20 +311,21 @@ function Scheduler.update(dt: number)
 			autoSyncTimer = 0
 			local needsRebuild = false
 
-			for id, zone in autoSyncZones do
+			for slot, zone in autoSyncZones do
 				local reference = zone.reference
 				if not reference then
 					continue
 				end
 
 				local newCF = reference:IsA('Attachment') and reference.WorldCFrame or reference.CFrame
-				local oldCF = dynamicCFrames[id]
+				local oldCF = dynamicCFrames[slot]
 
 				if oldCF == newCF then
 					continue
 				end
 
-				dynamicCFrames[id] = newCF
+				dynamicCFrames[slot] = newCF
+				ZoneShapes.refresh(slot)
 				needsRebuild = true
 			end
 
@@ -349,7 +346,6 @@ function Scheduler.update(dt: number)
 		return
 	end
 
-	-- Pointer may have gotten out of bounds
 	if nextBucketIndex > numBuckets then
 		nextBucketIndex = 1
 	end
@@ -358,7 +354,6 @@ function Scheduler.update(dt: number)
 	local staticVersion = State.staticVersion
 	local logicVersion = State.logicVersion
 
-	-- Round-robin scheduling to prevent starvation
 	for _ = 1, numBuckets do
 		local rate = bucketList[nextBucketIndex]
 		nextBucketIndex = (nextBucketIndex % numBuckets) + 1
@@ -384,7 +379,6 @@ function Scheduler.update(dt: number)
 			local entity = list[idx]
 			local data = entityData[entity] :: Types.EntityData
 
-			-- Strategy
 			local position
 			local strategy = data.strategy
 			if strategy == STRAT_POS then
@@ -405,21 +399,28 @@ function Scheduler.update(dt: number)
 			local needsStatic = data.needsStatic
 			local needsDynamic = data.needsDynamic
 
-			local shouldCheck = false
-			if
-				data.logicVersion ~= logicVersion
-				or (needsDynamic and data.dynamicVersion ~= dynamicVersion)
-				or (needsStatic and data.staticVersion ~= staticVersion)
-			then
-				shouldCheck = true
-			else
-				local lastPosition = data.lastPosition
+			local lastPosition = data.lastPosition
+			local shouldCheck = data.logicVersion ~= logicVersion
+
+			if not shouldCheck then
 				local dx = position.X - lastPosition.X
 				local dy = position.Y - lastPosition.Y
 				local dz = position.Z - lastPosition.Z
 
-				if (dx * dx + dy * dy + dz * dz) >= data.precisionSq then
-					shouldCheck = true
+				shouldCheck = (dx * dx + dy * dy + dz * dz) >= data.precisionSq
+			end
+
+			if not shouldCheck and needsDynamic and data.dynamicVersion ~= dynamicVersion then
+				shouldCheck = touches(dynamicChanges, data.dynamicVersion, dynamicVersion, position, lastPosition)
+				if not shouldCheck then
+					data.dynamicVersion = dynamicVersion
+				end
+			end
+
+			if not shouldCheck and needsStatic and data.staticVersion ~= staticVersion then
+				shouldCheck = touches(staticChanges, data.staticVersion, staticVersion, position, lastPosition)
+				if not shouldCheck then
+					data.staticVersion = staticVersion
 				end
 			end
 
@@ -432,21 +433,19 @@ function Scheduler.update(dt: number)
 				ctx_linkedObservers = entityToObservers[entity]
 				ctx_currentMemberships = data.activeObserverMemberships
 
-				ctx_pos = position
 				ctx_cCount = 0
 				ctx_highestWin = -math.huge
 
 				if needsDynamic then
-					queryPoint(dynamicTree, position, queryCallbackDynamic)
+					queryTree(dynamicTree, position)
 				end
 
 				if needsStatic then
-					queryPoint(staticTree, position, queryCallbackStatic)
+					queryTree(staticTree, position)
 				end
 
 				local current = data.activeObserverMemberships
 
-				-- Exits
 				for observerId, oldZoneId in current do
 					local newPri = ctx_candidatePriority[observerId]
 					if newPri and newPri >= ctx_highestWin then
@@ -469,7 +468,6 @@ function Scheduler.update(dt: number)
 					fireCallback(cbs, reference, zone, entity, safety)
 				end
 
-				-- Entries & Transitions
 				for i = 1, ctx_cCount do
 					local observerId = ctx_candidateList[i]
 					local priority = ctx_candidatePriority[observerId]
@@ -492,13 +490,11 @@ function Scheduler.update(dt: number)
 						continue
 					end
 
-					-- Update the tracker.
 					current[observerId] = zoneIdx
+					observerTrackingEntities[observerId][entity] = zoneIdx
 					local safety = observerSafety[observerId]
 
-					if not currentZoneId then -- New entry
-						observerTrackingEntities[observerId][entity] = true
-
+					if not currentZoneId then
 						local cbs = observerEnteredCallbacks[observerId]
 						if not cbs then
 							continue
@@ -507,7 +503,7 @@ function Scheduler.update(dt: number)
 						local zone = zoneIdToZoneObj[zoneIdx]
 						local reference = entityToReference[entity] or entity
 						fireCallback(cbs, reference, zone, entity, safety)
-					else -- Transition
+					else
 						local cbs = observerTransitionedCallbacks[observerId]
 						if not cbs then
 							continue
@@ -526,7 +522,6 @@ function Scheduler.update(dt: number)
 			end
 			processed += 1
 
-			-- Global budget check
 			budgetCheckCountdown -= 1
 			if budgetCheckCountdown == 0 then
 				budgetCheckCountdown = BUDGET_CHECK
@@ -573,17 +568,39 @@ function Scheduler.setFrameBudget(n: number)
 	frameBudget = n
 end
 
+local function updateTree(tree: Types.Tree, members: { [number]: any })
+	if tree.membersChanged or not LinearBVH.refit(tree, shapeBoundsMin, shapeBoundsMax) then
+		LinearBVH.build(tree, members, shapeBoundsMin, shapeBoundsMax, shapePositions)
+		tree.membersChanged = false
+	end
+	ZoneShapes.markBuilt(members)
+end
+
 function Scheduler.rebuildTrees()
 	if State.pendingDynamicRebuild then
-		LinearBVH.build(dynamicTree, dynamicCFrames, dynamicHalfSizes)
+		updateTree(dynamicTree, dynamicCFrames)
 		State.pendingDynamicRebuild = false
-		State.dynamicVersion += 1
 	end
 
 	if State.pendingStaticRebuild then
-		LinearBVH.build(staticTree, staticCFrames, staticHalfSizes)
+		updateTree(staticTree, staticCFrames)
 		State.pendingStaticRebuild = false
+	end
+
+	if ZoneChanges.commit(dynamicChanges, State.dynamicVersion + 1, (dynamicTree.count + 1) // 2) then
+		State.dynamicVersion += 1
+	end
+
+	if ZoneChanges.commit(staticChanges, State.staticVersion + 1, (staticTree.count + 1) // 2) then
 		State.staticVersion += 1
+	end
+
+	local released = State.releasedZoneSlots
+	local releasedCount = #released
+	if releasedCount > 0 then
+		local free = State.freeZoneSlots
+		table.move(released, 1, releasedCount, #free + 1, free)
+		table.clear(released)
 	end
 end
 

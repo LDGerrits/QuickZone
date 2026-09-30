@@ -574,6 +574,59 @@ return function(Tiniest: Tiniest)
 			group:destroy()
 			part:Destroy()
 		end)
+
+		Test('Destroying a zone exits exactly the entities in it, for each observer that placed them there.', function()
+			local origin = Vector3.new(4000, 0, -4000)
+			local away = origin + Vector3.new(100, 0, 0)
+			local stays = { Position = origin }
+			local joins = { Position = away }
+			local leaves = { Position = origin }
+			local elsewhere = { Position = away }
+			local group = Group.new({ entities = { stays, joins, leaves, elsewhere }, autoClean = false })
+
+			local zone = Zone.new({ cframe = CFrame.new(origin), size = Vector3.one * 10 })
+			local other = Zone.new({ cframe = CFrame.new(away), size = Vector3.one * 10 })
+			local observers = {
+				Observer.new({ zones = { zone, other }, groups = { group }, safety = false }),
+				Observer.new({ zones = { zone }, groups = { group }, safety = false }),
+				Observer.new({ zones = { zone }, groups = { group }, safety = false }),
+			}
+			QuickZone:update(1)
+
+			joins.Position = origin
+			leaves.Position = away
+			observers[3]:detach(zone)
+			QuickZone:update(1)
+
+			local exited = { {}, {}, {} }
+			local disconnects = {}
+			for index, observer in observers do
+				disconnects[index] = observer:onExit(function(entity, exitedZone)
+					exited[index][entity] = exitedZone
+				end)
+			end
+			zone:destroy()
+			for _, disconnect in disconnects do
+				disconnect()
+			end
+
+			for index = 1, 2 do
+				Expect(exited[index][stays]).is(zone)
+				Expect(exited[index][joins]).is(zone)
+				Expect(exited[index][leaves]).is(nil)
+				Expect(exited[index][elsewhere]).is(nil)
+			end
+			Expect(next(exited[3])).is(nil)
+			Expect(observers[1]:getZoneOfEntity(leaves)).is(other)
+			Expect(observers[1]:getZoneOfEntity(elsewhere)).is(other)
+			Expect(observers[2]:getZoneOfEntity(stays)).is(nil)
+
+			for _, observer in observers do
+				observer:destroy()
+			end
+			group:destroy()
+			other:destroy()
+		end)
 	end)
 
 	Describe('Observer:observePlayer', function()
@@ -1308,14 +1361,12 @@ return function(Tiniest: Tiniest)
 
 			Expect(#observer:getEntitiesInside()).is(1)
 
-			-- Streaming out
 			part.Parent = nil
 			task.wait()
 			QuickZone:update(1 / 10)
 
 			Expect(#observer:getEntitiesInside()).is(0)
 
-			-- Streaming in
 			part.Parent = workspace
 			task.wait()
 			QuickZone:update(1 / 10)
@@ -1445,6 +1496,286 @@ return function(Tiniest: Tiniest)
 			zoneA:destroy()
 			zoneB:destroy()
 			part:Destroy()
+		end)
+
+		Test(
+			'Attributes each entity to a zone containing it, keeping its zone while it still fits, as everything moves.',
+			function()
+				local rng = Random.new(930)
+				local origin = Vector3.new(6000, 0, -4000)
+				local zones = {}
+				for i = 1, 160 do
+					table.insert(zones, Zone.new(Util.randomZoneConfig(rng, origin, 50, i % 2 == 0)))
+				end
+
+				local entities = {}
+				for i = 1, 80 do
+					entities[i] = { Position = origin + Util.randomOffset(rng, 55) }
+				end
+
+				local group = Group.new({ entities = entities, autoClean = false })
+				local observer = Observer.new({ zones = zones, groups = { group }, precision = 0, safety = false })
+				local previousZones = {}
+
+				QuickZone:setFrameBudget(1000)
+
+				local function checkEntities()
+					QuickZone:update(1)
+					for i, entity in entities do
+						local zone = observer:getZoneOfEntity(entity)
+						local containing = {}
+						for _, candidate in zones do
+							if candidate:isPointInside(entity.Position) then
+								containing[candidate] = true
+							end
+						end
+
+						if zone then
+							Expect(containing[zone]).is(true)
+						else
+							Expect(next(containing)).is(nil)
+						end
+
+						local previous = previousZones[i]
+						if previous and containing[previous] then
+							Expect(zone).is(previous)
+						end
+						previousZones[i] = zone
+					end
+				end
+
+				checkEntities()
+
+				for _ = 1, 4 do
+					for _, entity in entities do
+						entity.Position += Util.randomOffset(rng, 3)
+					end
+					for _, zone in zones do
+						if zone:isDynamic() then
+							zone:setCFrame(zone:getCFrame() + Util.randomOffset(rng, 2))
+						end
+					end
+					checkEntities()
+				end
+
+				for _, zone in zones do
+					if zone:isDynamic() then
+						zone:setCFrame(Util.randomCFrame(rng, origin, 50))
+					end
+				end
+				checkEntities()
+
+				for _, entity in entities do
+					entity.Position = origin + Util.randomOffset(rng, 55)
+				end
+				for i = 1, 20 do
+					zones[i * 2 - 1]:setCFrame(Util.randomCFrame(rng, origin, 50))
+				end
+				checkEntities()
+
+				QuickZone:setFrameBudget(1)
+				observer:destroy()
+				group:destroy()
+				for _, zone in zones do
+					zone:destroy()
+				end
+			end
+		)
+
+		Test(
+			'Keeps entities that stand still in the right zone as zones move, reshape, appear, disappear and are detached.',
+			function()
+				local rng = Random.new(1207)
+				local origin = Vector3.new(-6000, 0, 6000)
+
+				local entities = {}
+				for i = 1, 120 do
+					entities[i] = { Position = origin + Util.randomOffset(rng, 55) }
+				end
+				local group = Group.new({ entities = entities, autoClean = false })
+
+				local observers = {
+					Observer.new({ groups = { group }, precision = 1, safety = false }),
+					Observer.new({ groups = { group }, precision = 1, safety = false }),
+				}
+				local watched = { {}, {} } :: { { [any]: boolean } }
+				local allZones = {} :: { [any]: boolean }
+
+				local function addZone(isDynamic: boolean)
+					local zone = Zone.new(Util.randomZoneConfig(rng, origin, 50, isDynamic))
+					allZones[zone] = true
+					local which = rng:NextInteger(1, 3)
+					for index = 1, 2 do
+						if which == 3 or which == index then
+							observers[index]:attach(zone)
+							watched[index][zone] = true
+						end
+					end
+					return zone
+				end
+
+				local function randomZones(count: number): { any }
+					local list = {}
+					for zone in allZones do
+						table.insert(list, zone)
+					end
+					table.sort(list, function(a, b)
+						return a:getId() < b:getId()
+					end)
+					local picked = {}
+					for _ = 1, math.min(count, #list) do
+						table.insert(picked, table.remove(list, rng:NextInteger(1, #list)))
+					end
+					return picked
+				end
+
+				for i = 1, 160 do
+					addZone(i % 2 == 0)
+				end
+
+				QuickZone:setFrameBudget(1000)
+				local previousZones = { {}, {} }
+
+				local function checkEntities()
+					QuickZone:update(1)
+					for index, observer in observers do
+						for i, entity in entities do
+							local zone = observer:getZoneOfEntity(entity)
+							local containing = {}
+							for candidate in watched[index] do
+								if candidate:isPointInside(entity.Position) then
+									containing[candidate] = true
+								end
+							end
+
+							if zone then
+								Expect(containing[zone]).is(true)
+							else
+								Expect(next(containing)).is(nil)
+							end
+
+							local previous = previousZones[index][i]
+							if previous and containing[previous] then
+								Expect(zone).is(previous)
+							end
+							previousZones[index][i] = zone
+						end
+					end
+				end
+
+				checkEntities()
+
+				for _ = 1, 3 do
+					for _, zone in randomZones(12) do
+						zone:setCFrame(zone:getCFrame() + Util.randomOffset(rng, 4))
+					end
+					for _, zone in randomZones(6) do
+						zone:setCFrame(Util.randomCFrame(rng, origin, 50))
+					end
+					for _, zone in randomZones(4) do
+						zone:setPosition(origin + Util.randomOffset(rng, 50))
+					end
+					for _, zone in randomZones(4) do
+						zone:setSize(Util.randomSize(rng, zone:getShape()))
+					end
+					for _, zone in randomZones(3) do
+						local shape = ({ 'Block', 'Ball', 'Cylinder', 'Wedge', 'CornerWedge' })[rng:NextInteger(1, 5)]
+						zone:setShape(shape)
+						zone:setSize(Util.randomSize(rng, shape))
+					end
+					checkEntities()
+				end
+
+				for _, zone in randomZones(10) do
+					local cframe = zone:getCFrame()
+					zone:setCFrame(cframe + Vector3.new(500, 0, 0))
+					zone:setCFrame(cframe)
+				end
+				checkEntities()
+
+				for i = 1, 20 do
+					addZone(i % 2 == 0)
+				end
+				checkEntities()
+				for _, zone in randomZones(25) do
+					allZones[zone] = nil
+					watched[1][zone] = nil
+					watched[2][zone] = nil
+					zone:destroy()
+				end
+				checkEntities()
+
+				for _, zone in randomZones(15) do
+					if watched[1][zone] then
+						observers[1]:detach(zone)
+						watched[1][zone] = nil
+					elseif not watched[2][zone] then
+						observers[2]:attach(zone)
+						watched[2][zone] = true
+					end
+				end
+				checkEntities()
+
+				for _, zone in randomZones(12) do
+					zone:setDynamic(not zone:isDynamic())
+				end
+				checkEntities()
+
+				for rebuilds = 1, 40 do
+					for _, zone in randomZones(if rebuilds <= 3 then 12 else 2) do
+						zone:setCFrame(Util.randomCFrame(rng, origin, 50))
+					end
+					QuickZone:rebuild()
+					if rebuilds == 3 or rebuilds == 40 then
+						checkEntities()
+					end
+				end
+
+				QuickZone:setFrameBudget(1)
+				for _, observer in observers do
+					observer:destroy()
+				end
+				group:destroy()
+				for zone in allZones do
+					zone:destroy()
+				end
+			end
+		)
+
+		Test('Tells the entity about a new zone created where a destroyed zone it was left in stood.', function()
+			local position = Vector3.new(-5000, 0, -5000)
+			local entity = { Position = position }
+			local group = Group.new({ entities = { entity }, autoClean = false })
+			local observer = Observer.new({ groups = { group }, safety = false })
+
+			local zoneA = Zone.new({ cframe = CFrame.new(position), size = Vector3.one * 10 })
+			observer:attach(zoneA)
+			QuickZone:update(1)
+			Expect(observer:getZoneOfEntity(entity)).is(zoneA)
+
+			observer:detach(zoneA)
+			zoneA:destroy()
+			QuickZone:rebuild()
+
+			local reported = {}
+			observer:onEnter(function(_, zone)
+				table.insert(reported, zone)
+			end)
+			observer:onTransition(function(_, zone)
+				table.insert(reported, zone)
+			end)
+
+			local zoneB = Zone.new({ cframe = CFrame.new(position), size = Vector3.one * 10 })
+			observer:attach(zoneB)
+			QuickZone:update(1)
+
+			Expect(observer:getZoneOfEntity(entity)).is(zoneB)
+			Expect(#reported).is(1)
+			Expect(reported[1]).is(zoneB)
+
+			observer:destroy()
+			group:destroy()
+			zoneB:destroy()
 		end)
 	end)
 

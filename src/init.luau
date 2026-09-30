@@ -1,5 +1,4 @@
 --!strict
---v1.5.1 • LDGerrits
 --[=[
 	@class QuickZone
 
@@ -12,14 +11,17 @@ local Types = require(script.Types)
 local Config = require(script.Config)
 local Scheduler = require(script.Core.Scheduler)
 local State = require(script.Core.State)
-local Geometry = require(script.Utils.Geometry)
+local ZoneShapes = require(script.Core.ZoneShapes)
 local LinearBVH = require(script.Utils.LinearBVH)
 
 local queryPoint = LinearBVH.queryPoint
-local isPointInShape = Geometry.isPointInShape
+local nextLeaf = LinearBVH.nextLeaf
+local leafContainsPoint = ZoneShapes.leafContainsPoint
+local containsPoint = ZoneShapes.containsPoint
 
 local zoneAttachedObservers = State.zoneAttachedObservers
 local zoneIdToZoneObj = State.zoneIdToZoneObj
+local zoneSlotToZoneObj = State.zoneSlotToZoneObj
 local entityData = State.entityData
 local observerIdToObserverObj = State.observerIdToObserverObj
 local groups = State.groups
@@ -29,14 +31,13 @@ local referenceToEntity = State.referenceToEntity
 
 local staticCFrames = State.staticCFrames
 local staticHalfSizes = State.staticHalfSizes
-local staticTypes = State.staticTypes
-local staticMeshes = State.staticMeshes
 local dynamicCFrames = State.dynamicCFrames
 local dynamicHalfSizes = State.dynamicHalfSizes
-local dynamicTypes = State.dynamicTypes
-local dynamicMeshes = State.dynamicMeshes
 local dynamicTree = State.dynamicTree
 local staticTree = State.staticTree
+
+local queryHits = {} :: { number }
+local queryTrees = { dynamicTree, staticTree }
 
 local debugConnection: RBXScriptConnection?
 local debugFolder: Folder?
@@ -44,6 +45,7 @@ local debugFolder: Folder?
 type DebugVisual = {
 	adornment: any,
 	shape: Types.ShapeType,
+	zone: Types.Zone,
 }
 
 local debugVisuals = {} :: { [number]: DebugVisual }
@@ -381,41 +383,19 @@ function QuickZone:getZonesAtPoint(position: Vector3): { Zone }
 	local results = {}
 	local count = 0
 
-	queryPoint(dynamicTree, position, function(zoneId)
-		if
-			isPointInShape(
-				position,
-				dynamicCFrames[zoneId],
-				dynamicHalfSizes[zoneId],
-				dynamicTypes[zoneId],
-				dynamicMeshes[zoneId]
-			)
-		then
-			local zone = zoneIdToZoneObj[zoneId]
-			if zone then
-				count += 1
-				results[count] = zone
+	for _, tree in queryTrees do
+		local hitCount = queryPoint(tree, position, queryHits)
+		for i = 1, hitCount do
+			local slot = queryHits[i]
+			if leafContainsPoint(slot, position) then
+				local zone = zoneSlotToZoneObj[slot]
+				if zone then
+					count += 1
+					results[count] = zone
+				end
 			end
 		end
-	end)
-
-	queryPoint(staticTree, position, function(zoneId)
-		if
-			isPointInShape(
-				position,
-				staticCFrames[zoneId],
-				staticHalfSizes[zoneId],
-				staticTypes[zoneId],
-				staticMeshes[zoneId]
-			)
-		then
-			local zone = zoneIdToZoneObj[zoneId]
-			if zone then
-				count += 1
-				results[count] = zone
-			end
-		end
-	end)
+	end
 
 	return results
 end
@@ -437,7 +417,7 @@ function QuickZone:getZonesOfEntity(entity: any): { Types.Zone }
 	end
 
 	local results = {}
-	local seenZones = {} -- In case multiple observers track the entity in the same zone
+	local seenZones = {}
 
 	for _, zoneId in data.activeObserverMemberships do
 		if seenZones[zoneId] then
@@ -628,74 +608,42 @@ end
 	@return () -> Zone?
 ]=]
 function QuickZone:iterZonesAtPoint(point: Vector3): () -> Types.Zone?
-	local dynamicNodes = dynamicTree.nodes
+	local dynamicBuffer = dynamicTree.buffer
 	local dynamicCount = dynamicTree.count or 0
 
-	local staticNodes = staticTree.nodes
+	local staticBuffer = staticTree.buffer
 	local staticCount = staticTree.count or 0
 
-	local px, py, pz = point.X, point.Y, point.Z
-
-	local index = 1
+	local offset = 0
 	local checkingDynamic = true
 
 	return function(): Types.Zone?
 		if checkingDynamic then
-			while index <= dynamicCount do
-				local node = dynamicNodes[index]
-				local min, max = node.min, node.max
-
-				if px < min.X or px > max.X or py < min.Y or py > max.Y or pz < min.Z or pz > max.Z then
-					index = node.skipIndex
-					continue
+			while true do
+				local hitId
+				offset, hitId = nextLeaf(dynamicBuffer, dynamicCount, point, offset)
+				if hitId == 0 then
+					break
 				end
 
-				index += 1
-				local hitId = node.id
-
-				if
-					hitId > 0
-					and isPointInShape(
-						point,
-						dynamicCFrames[hitId],
-						dynamicHalfSizes[hitId],
-						dynamicTypes[hitId],
-						dynamicMeshes[hitId]
-					)
-				then
-					return zoneIdToZoneObj[hitId]
+				if containsPoint(hitId, point) then
+					return zoneSlotToZoneObj[hitId]
 				end
 			end
 
 			checkingDynamic = false
-			index = 1
+			offset = 0
 		end
 
-		if not checkingDynamic then
-			while index <= staticCount do
-				local node = staticNodes[index]
-				local min, max = node.min, node.max
+		while true do
+			local hitId
+			offset, hitId = nextLeaf(staticBuffer, staticCount, point, offset)
+			if hitId == 0 then
+				break
+			end
 
-				if px < min.X or px > max.X or py < min.Y or py > max.Y or pz < min.Z or pz > max.Z then
-					index = node.skipIndex
-					continue
-				end
-
-				index += 1
-				local hitId = node.id
-
-				if
-					hitId > 0
-					and isPointInShape(
-						point,
-						staticCFrames[hitId],
-						staticHalfSizes[hitId],
-						staticTypes[hitId],
-						staticMeshes[hitId]
-					)
-				then
-					return zoneIdToZoneObj[hitId]
-				end
+			if containsPoint(hitId, point) then
+				return zoneSlotToZoneObj[hitId]
 			end
 		end
 
@@ -733,14 +681,15 @@ function QuickZone:visualize(enabled: boolean): QuickZone
 	newDebugFolder.Parent = workspace
 	debugFolder = newDebugFolder
 
-	local function getOrCreateVisual(id: number): DebugVisual
-		local visual = debugVisuals[id]
-		local zone = zoneIdToZoneObj[id]
+	local function getOrCreateVisual(slot: number): DebugVisual
+		local visual = debugVisuals[slot]
+		local zone = zoneSlotToZoneObj[slot]
 		local shape = zone:getShape()
 
-		if visual and visual.shape ~= shape then
+		if visual and (visual.shape ~= shape or visual.zone ~= zone) then
 			visual.adornment:Destroy()
-			debugVisuals[id] = nil
+			debugVisuals[slot] = nil
+			visual = nil
 		end
 
 		if not visual then
@@ -752,7 +701,7 @@ function QuickZone:visualize(enabled: boolean): QuickZone
 			else
 				adornment = Instance.new('BoxHandleAdornment')
 			end
-			adornment.Name = 'Zone_' .. id
+			adornment.Name = 'Zone_' .. zone:getId()
 			adornment.Adornee = workspace.Terrain
 			adornment.Transparency = Config.Debug.transparency
 			adornment.AlwaysOnTop = true
@@ -761,8 +710,9 @@ function QuickZone:visualize(enabled: boolean): QuickZone
 			visual = {
 				adornment = adornment,
 				shape = shape,
+				zone = zone,
 			}
-			debugVisuals[id] = visual
+			debugVisuals[slot] = visual
 		end
 		return visual
 	end
@@ -774,7 +724,6 @@ function QuickZone:visualize(enabled: boolean): QuickZone
 			return
 		end
 
-		-- Draw static zones
 		for id, cframe in staticCFrames do
 			local visual = getOrCreateVisual(id)
 			local box = visual.adornment
@@ -799,7 +748,6 @@ function QuickZone:visualize(enabled: boolean): QuickZone
 			box.Color3 = color
 		end
 
-		-- Draw dynamic zones
 		for id, cframe in dynamicCFrames do
 			local visual = getOrCreateVisual(id)
 			local box = visual.adornment
@@ -824,7 +772,6 @@ function QuickZone:visualize(enabled: boolean): QuickZone
 			box.Color3 = color
 		end
 
-		-- Destroy removed zones
 		for id, box in debugVisuals do
 			if not staticCFrames[id] and not dynamicCFrames[id] then
 				box.adornment:Destroy()

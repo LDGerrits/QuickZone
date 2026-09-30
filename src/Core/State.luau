@@ -4,6 +4,10 @@ local Types = require(script.Parent.Parent.Types)
 
 local State = {
 	nextZoneId = 1,
+	zoneSlotCount = 0,
+	freeZoneSlots = {} :: { number },
+	releasedZoneSlots = {} :: { number },
+	zoneSlotIds = {} :: { [number]: number },
 	nextObserverId = 1,
 	nextGroupId = 1,
 
@@ -17,8 +21,39 @@ local State = {
 	dynamicTypes = {} :: { [number]: number },
 	dynamicMeshes = {} :: { [number]: BasePart },
 
-	staticTree = { nodes = {}, count = 0 } :: Types.Tree,
-	dynamicTree = { nodes = {}, count = 0 } :: Types.Tree,
+	shapeTypes = {} :: { [number]: number },
+	shapeHalfSizes = {} :: { [number]: Vector3 },
+	shapeParts = {} :: { [number]: BasePart },
+	shapePositions = {} :: { [number]: Vector3 },
+	shapeRights = {} :: { [number]: Vector3 },
+	shapeUps = {} :: { [number]: Vector3 },
+	shapeBacks = {} :: { [number]: Vector3 },
+	shapeBoundsMin = {} :: { [number]: Vector3 },
+	shapeBoundsMax = {} :: { [number]: Vector3 },
+	shapeAxisAligned = {} :: { [number]: boolean },
+	treeExact = {} :: { [number]: boolean },
+
+	staticChanges = {
+		boxesMin = {},
+		boxesMax = {},
+		boxCenters = {},
+		boxCount = 0,
+		all = false,
+		boxLimit = 0,
+		history = {},
+	} :: Types.ZoneChanges,
+	dynamicChanges = {
+		boxesMin = {},
+		boxesMax = {},
+		boxCenters = {},
+		boxCount = 0,
+		all = false,
+		boxLimit = 0,
+		history = {},
+	} :: Types.ZoneChanges,
+
+	staticTree = { buffer = buffer.create(0), count = 0, cost = 0, refitSkips = 0, membersChanged = false } :: Types.Tree,
+	dynamicTree = { buffer = buffer.create(0), count = 0, cost = 0, refitSkips = 0, membersChanged = false } :: Types.Tree,
 	pendingStaticRebuild = false,
 	pendingDynamicRebuild = false,
 	staticVersion = 0,
@@ -39,7 +74,7 @@ local State = {
 	bucketList = {} :: { number },
 	buckets = {} :: { [number]: { Types.Entity } },
 
-	observerTrackingEntities = {} :: { [number]: { [Types.Entity]: boolean } },
+	observerTrackingEntities = {} :: { [number]: { [Types.Entity]: number } },
 	observerPriorityMap = {} :: { [number]: number },
 	observerEnteredCallbacks = {} :: { [number]: { (any, Types.Zone, Types.Entity) -> () } },
 	observerExitedCallbacks = {} :: { [number]: { (any, Types.Zone, Types.Entity) -> () } },
@@ -53,7 +88,9 @@ local State = {
 
 	autoSyncZones = {} :: { [number]: Types.InternalZone },
 	zoneAttachedObservers = {} :: { [number]: { number } },
+	zoneSoleObserver = {} :: { [number]: number },
 	zoneIdToZoneObj = {} :: { [number]: Types.InternalZone },
+	zoneSlotToZoneObj = {} :: { [number]: Types.InternalZone },
 	observerIdToObserverObj = {} :: { [number]: Types.InternalObserver },
 }
 

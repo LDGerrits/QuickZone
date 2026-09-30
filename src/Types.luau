@@ -45,16 +45,28 @@ export type BoundingVolume = {
 	axisLength: number?,
 }
 
-export type Node = {
-	min: Vector3,
-	max: Vector3,
-	id: number,
-	skipIndex: number,
+export type Tree = {
+	buffer: buffer,
+	count: number,
+	cost: number,
+	refitSkips: number,
+	membersChanged: boolean,
 }
 
-export type Tree = {
-	nodes: { Node },
-	count: number,
+export type ChangeSlot = {
+	version: number,
+	all: boolean,
+	tree: Tree,
+}
+
+export type ZoneChanges = {
+	boxesMin: { Vector3 },
+	boxesMax: { Vector3 },
+	boxCenters: { Vector3 },
+	boxCount: number,
+	all: boolean,
+	boxLimit: number,
+	history: { ChangeSlot },
 }
 
 export type EntityData = {
@@ -142,6 +154,7 @@ export type InternalZone = Zone & {
 	detach: (self: Zone, observer: any) -> Zone,
 
 	id: number,
+	slot: number,
 	reference: (Attachment | BasePart | Bone)?,
 	dynamic: boolean,
 	metadata: any?,
