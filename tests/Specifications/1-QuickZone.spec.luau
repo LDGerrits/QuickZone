@@ -272,6 +272,188 @@ return function(Tiniest: Tiniest)
 			staticZone:destroy()
 			dynamicZone:destroy()
 		end)
+
+		Test('Agrees with every zone checked on its own while zones are moved, reshaped, added and removed.', function()
+			local rng = Random.new(20260930)
+			local origin = Vector3.new(-7000, 0, 3000)
+			local zones = {}
+			local observer = Observer.new()
+
+			local function addZone(isDynamic: boolean)
+				local zone = Zone.new(Util.randomZoneConfig(rng, origin, 60, isDynamic))
+				observer:attach(zone)
+				table.insert(zones, zone)
+			end
+
+			local function checkPoints()
+				QuickZone:rebuild()
+				for _ = 1, 200 do
+					local point = origin + Util.randomOffset(rng, 75)
+
+					Expect(Util.findMismatch(zones, point, QuickZone:getZonesAtPoint(point))).is(nil)
+
+					local iterated = {}
+					for zone in QuickZone:iterZonesAtPoint(point) do
+						table.insert(iterated, zone)
+					end
+					Expect(Util.findMismatch(zones, point, iterated)).is(nil)
+
+					local insideAny = false
+					for _, zone in zones do
+						insideAny = insideAny or zone:isPointInside(point)
+					end
+					Expect(observer:isPointInside(point)).is(insideAny)
+				end
+			end
+
+			for i = 1, 160 do
+				addZone(i % 2 == 0)
+			end
+			checkPoints()
+
+			-- Small moves, like a moving platform
+			for _ = 1, 5 do
+				for _, zone in zones do
+					if zone:isDynamic() then
+						zone:setCFrame(zone:getCFrame() + Util.randomOffset(rng, 2))
+					end
+				end
+				checkPoints()
+			end
+
+			-- Teleports
+			for _, zone in zones do
+				if zone:isDynamic() then
+					zone:setCFrame(Util.randomCFrame(rng, origin, 60))
+				end
+			end
+			checkPoints()
+
+			-- Moving a few static zones
+			for i = 1, 20 do
+				local zone = zones[i * 2 - 1]
+				zone:setCFrame(Util.randomCFrame(rng, origin, 60))
+			end
+			checkPoints()
+
+			-- Resizing and reshaping
+			for i = 1, 40 do
+				local zone = zones[rng:NextInteger(1, #zones)]
+				local shape = ({ 'Block', 'Ball', 'Cylinder', 'Wedge', 'CornerWedge' })[rng:NextInteger(1, 5)]
+				zone:setShape(shape)
+				zone:setSize(Util.randomSize(rng, shape))
+			end
+			checkPoints()
+
+			-- Removing and adding zones
+			for _ = 1, 30 do
+				table.remove(zones, rng:NextInteger(1, #zones)):destroy()
+			end
+			for i = 1, 30 do
+				addZone(i % 2 == 0)
+			end
+			checkPoints()
+
+			-- Switching trees
+			for i = 1, 20 do
+				local zone = zones[i]
+				zone:setDynamic(not zone:isDynamic())
+			end
+			checkPoints()
+
+			observer:destroy()
+			for _, zone in zones do
+				zone:destroy()
+			end
+		end)
+
+		Test('Finds zones created after others were destroyed, and never the destroyed ones.', function()
+			local rng = Random.new(1001)
+			local origin = Vector3.new(-7000, 0, -3000)
+			local zones = {}
+			local destroyed = {}
+			local ids = {}
+			local observer = Observer.new()
+
+			local function addZone(isDynamic: boolean)
+				local zone = Zone.new(Util.randomZoneConfig(rng, origin, 60, isDynamic))
+				Expect(ids[zone:getId()]).is(nil)
+				ids[zone:getId()] = true
+				observer:attach(zone)
+				table.insert(zones, zone)
+			end
+
+			local function checkPoints(rebuilt: boolean)
+				for _ = 1, 150 do
+					local point = origin + Util.randomOffset(rng, 75)
+					local found = QuickZone:getZonesAtPoint(point)
+					local iterated = {}
+					for zone in QuickZone:iterZonesAtPoint(point) do
+						table.insert(iterated, zone)
+					end
+
+					for _, list in { found, iterated } do
+						for _, zone in list do
+							Expect(destroyed[zone]).is(nil)
+							Expect(zone:isPointInside(point)).is(true)
+						end
+						if rebuilt then
+							Expect(Util.findMismatch(zones, point, list)).is(nil)
+						end
+					end
+
+					if rebuilt then
+						local insideAny = false
+						for _, zone in zones do
+							insideAny = insideAny or zone:isPointInside(point)
+						end
+						Expect(observer:isPointInside(point)).is(insideAny)
+					end
+				end
+
+				local live = {}
+				for _, zone in zones do
+					live[zone] = true
+				end
+				for _, list in { QuickZone:getZones(), observer:getZones() } do
+					local count = 0
+					for _, zone in list do
+						if live[zone] then
+							count += 1
+						end
+						Expect(destroyed[zone]).is(nil)
+					end
+					Expect(count).is(#zones)
+				end
+			end
+
+			for i = 1, 90 do
+				addZone(i % 3 == 0)
+			end
+			QuickZone:rebuild()
+			checkPoints(true)
+
+			for _ = 1, 5 do
+				for _ = 1, 30 do
+					local zone = table.remove(zones, rng:NextInteger(1, #zones))
+					destroyed[zone] = true
+					zone:destroy()
+				end
+				QuickZone:rebuild()
+
+				for i = 1, 30 do
+					addZone(i % 3 == 0)
+				end
+				checkPoints(false)
+				QuickZone:rebuild()
+				checkPoints(true)
+			end
+
+			observer:destroy()
+			for _, zone in zones do
+				zone:destroy()
+			end
+		end)
 	end)
 
 	Describe('QuickZone:getZonesOfEntity', function()
@@ -496,6 +678,38 @@ return function(Tiniest: Tiniest)
 			Expect(sawDynamic).is_true()
 			staticZone:destroy()
 			dynamicZone:destroy()
+		end)
+
+		Test('Never yields a zone that moved away from the point while iterating.', function()
+			local center = Vector3.new(30000, 0, 0)
+			local zoneA = Zone.new({ cframe = CFrame.new(center), size = Vector3.one * 10 })
+			local zoneB = Zone.new({ cframe = CFrame.new(center), size = Vector3.one * 10 })
+			local farZones = {}
+
+			QuickZone:rebuild()
+			local iterator = QuickZone:iterZonesAtPoint(center)
+			local first = iterator()
+			local other = if first == zoneA then zoneB else zoneA
+
+			-- Move the other zone away and grow the tree so it gets a new buffer
+			other:setCFrame(CFrame.new(center + Vector3.new(0, 500, 0)))
+			for i = 1, 1000 do
+				table.insert(
+					farZones,
+					Zone.new({ cframe = CFrame.new(center + Vector3.new(i * 20, 1000, 0)), size = Vector3.one })
+				)
+			end
+			QuickZone:rebuild()
+
+			for zone in iterator do
+				Expect(zone).never_is(other)
+			end
+
+			zoneA:destroy()
+			zoneB:destroy()
+			for _, zone in farZones do
+				zone:destroy()
+			end
 		end)
 	end)
 end

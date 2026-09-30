@@ -45,16 +45,37 @@ export type BoundingVolume = {
 	axisLength: number?,
 }
 
-export type Node = {
-	min: Vector3,
-	max: Vector3,
-	id: number,
-	skipIndex: number,
+-- Flat LBVH, see Utils/LinearBVH for the node layout
+export type Tree = {
+	buffer: buffer,
+	count: number,
+	-- Summed branch area when built
+	cost: number,
+	-- Updates until refitting is tried again
+	refitSkips: number,
+	-- Rebuild instead of refit
+	membersChanged: boolean,
 }
 
-export type Tree = {
-	nodes: { Node },
-	count: number,
+-- See Core/ZoneChanges
+export type ChangeSlot = {
+	version: number,
+	-- Everything changed
+	all: boolean,
+	-- One leaf per box
+	tree: Tree,
+}
+
+export type ZoneChanges = {
+	-- Boxes since the last commit
+	boxesMin: { Vector3 },
+	boxesMax: { Vector3 },
+	boxCenters: { Vector3 },
+	boxCount: number,
+	all: boolean,
+	boxLimit: number,
+	-- One slot per tree version
+	history: { ChangeSlot },
 }
 
 export type EntityData = {
@@ -142,6 +163,7 @@ export type InternalZone = Zone & {
 	detach: (self: Zone, observer: any) -> Zone,
 
 	id: number,
+	slot: number,
 	reference: (Attachment | BasePart | Bone)?,
 	dynamic: boolean,
 	metadata: any?,
