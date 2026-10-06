@@ -10,6 +10,7 @@ local TiniestFolder = TestFolder.Tiniest
 local Util = require(TestFolder.Util)
 
 local QuickZone = require(ReplicatedStorage.QuickZone)
+local State = require(ReplicatedStorage.QuickZone.Core.State)
 local Zone = QuickZone.Zone
 local Group = QuickZone.Group
 local Observer = QuickZone.Observer
@@ -110,6 +111,38 @@ return function(Tiniest: Tiniest)
 			zone:destroy()
 			part:Destroy()
 		end)
+
+		Test(
+			'Subscribing re-evaluates entities that stand still and are already tracked by another observer.',
+			function()
+				local position = Vector3.new(-8000, 0, 8000)
+				local entity = { Position = position }
+				local group = Group.new({ entities = { entity }, autoClean = false })
+				local zone = Zone.new({ cframe = CFrame.new(position), size = Vector3.one * 10 })
+				local elsewhere =
+					Zone.new({ cframe = CFrame.new(position + Vector3.new(100, 0, 0)), size = Vector3.one * 10 })
+				local tracker = Observer.new({ zones = { elsewhere }, groups = { group }, safety = false })
+				local observer = Observer.new({ zones = { zone }, groups = {}, safety = false })
+				QuickZone:update(1)
+				QuickZone:update(1)
+
+				local entered
+				observer:onEnter(function(_, enteredZone)
+					entered = enteredZone
+				end)
+				observer:subscribe(group)
+				QuickZone:update(1)
+
+				Expect(entered).is(zone)
+				Expect(observer:getZoneOfEntity(entity)).is(zone)
+
+				observer:destroy()
+				tracker:destroy()
+				group:destroy()
+				zone:destroy()
+				elsewhere:destroy()
+			end
+		)
 	end)
 
 	Describe('Observer:unsubscribe', function()
@@ -881,6 +914,8 @@ return function(Tiniest: Tiniest)
 			observer:onTransition(function()
 				transitions += 1
 			end)
+			-- Enter zoneA alone first, so the overlap keeps it
+			QuickZone:update(1 / 10)
 			part.CFrame = CFrame.new(0, 0, 0)
 			QuickZone:update(1 / 10)
 			part.CFrame = CFrame.new(6, 0, 0)
@@ -1195,6 +1230,30 @@ return function(Tiniest: Tiniest)
 			group:destroy()
 			zone:destroy()
 			part:Destroy()
+		end)
+
+		Test('Resuming re-evaluates entities that stood still in a zone created while suspended.', function()
+			local position = Vector3.new(8000, 0, 8000)
+			local entity = { Position = position }
+			local group = Group.new({ entities = { entity }, autoClean = false })
+			local observer = Observer.new({ zones = {}, groups = { group }, safety = false })
+			QuickZone:update(1)
+
+			observer:setUpdateRate(0)
+			QuickZone:update(1)
+			local zone = Zone.new({ cframe = CFrame.new(position), size = Vector3.one * 10 })
+			observer:attach(zone)
+			QuickZone:update(1)
+			QuickZone:update(1)
+
+			observer:setUpdateRate(30)
+			QuickZone:update(1)
+
+			Expect(observer:getZoneOfEntity(entity)).is(zone)
+
+			observer:destroy()
+			group:destroy()
+			zone:destroy()
 		end)
 	end)
 
@@ -1792,6 +1851,138 @@ return function(Tiniest: Tiniest)
 		end)
 	end)
 
+	Describe('Zone geometry changes', function()
+		Test('An entity that stands still notices every kind of zone geometry change.', function()
+			local far = Vector3.new(0, 500, 0)
+			local cases: { { name: string, setup: (Vector3) -> (any, BasePart?), change: (any, BasePart?, Vector3) -> () } } =
+				{
+					{
+						name = 'setCFrame',
+						setup = function(p)
+							return Zone.new({ cframe = CFrame.new(p + far), size = Vector3.one * 10 }), nil
+						end,
+						change = function(zone, _, p)
+							zone:setCFrame(CFrame.new(p))
+						end,
+					},
+					{
+						name = 'setPosition',
+						setup = function(p)
+							return Zone.new({ cframe = CFrame.new(p + far), size = Vector3.one * 10 }), nil
+						end,
+						change = function(zone, _, p)
+							zone:setPosition(p)
+						end,
+					},
+					{
+						name = 'setSize',
+						setup = function(p)
+							return Zone.new({ cframe = CFrame.new(p + Vector3.xAxis * 20), size = Vector3.one * 10 }),
+								nil
+						end,
+						change = function(zone)
+							zone:setSize(Vector3.one * 50)
+						end,
+					},
+					{
+						name = 'setShape',
+						setup = function(p)
+							return Zone.new({
+								cframe = CFrame.new(p + Vector3.one * 4),
+								size = Vector3.one * 10,
+								shape = 'Ball',
+							}),
+								nil
+						end,
+						change = function(zone)
+							zone:setShape('Block')
+						end,
+					},
+					{
+						name = 'setDynamic',
+						setup = function(p)
+							return Zone.new({ cframe = CFrame.new(p + far), size = Vector3.one * 10 }), nil
+						end,
+						change = function(zone, _, p)
+							zone:setDynamic(true)
+							zone:setCFrame(CFrame.new(p))
+						end,
+					},
+					{
+						name = 'sync',
+						setup = function(p)
+							local part = CreatePart({ CFrame = CFrame.new(p + far), Size = Vector3.one * 10 })
+							return Zone.fromPart(part), part
+						end,
+						change = function(zone, part, p)
+							(part :: BasePart).CFrame = CFrame.new(p)
+							zone:sync()
+						end,
+					},
+					{
+						name = 'autoSync move',
+						setup = function(p)
+							local part = CreatePart({ CFrame = CFrame.new(p + far), Size = Vector3.one * 10 })
+							return Zone.fromPart(part, { isDynamic = true, autoSync = true }), part
+						end,
+						change = function(_, part, p)
+							(part :: BasePart).CFrame = CFrame.new(p)
+						end,
+					},
+					{
+						name = 'autoSync size',
+						setup = function(p)
+							local part =
+								CreatePart({ CFrame = CFrame.new(p + Vector3.xAxis * 20), Size = Vector3.one * 10 })
+							return Zone.fromPart(part, { isDynamic = true, autoSync = true }), part
+						end,
+						change = function(_, part)
+							(part :: BasePart).Size = Vector3.one * 50
+							task.wait() -- Deferred property signals
+						end,
+					},
+					{
+						name = 'autoSync shape',
+						setup = function(p)
+							local part =
+								CreatePart({ CFrame = CFrame.new(p + Vector3.one * 4), Size = Vector3.one * 10 });
+							(part :: Part).Shape = Enum.PartType.Ball
+							return Zone.fromPart(part, { isDynamic = true, autoSync = true }), part
+						end,
+						change = function(_, part)
+							(part :: Part).Shape = Enum.PartType.Block
+							task.wait() -- Deferred property signals
+						end,
+					},
+				}
+
+			for i, case in cases do
+				local position = Vector3.new(12000, 0, 12000 + i * 200)
+				local entity = { Position = position }
+				local group = Group.new({ entities = { entity }, autoClean = false })
+				local zone, part = case.setup(position)
+				local observer = Observer.new({ zones = { zone }, groups = { group }, safety = false })
+				QuickZone:update(1)
+				QuickZone:update(1)
+				local before = observer:getZoneOfEntity(entity)
+
+				case.change(zone, part, position)
+				QuickZone:update(1)
+				local after = observer:getZoneOfEntity(entity)
+				local found = table.find(QuickZone:getZonesAtPoint(position), zone) ~= nil
+
+				observer:destroy()
+				group:destroy()
+				zone:destroy()
+				if part then
+					part:Destroy()
+				end
+
+				Expect(`{case.name}: {before == zone}, {after == zone}, {found}`).is(`{case.name}: false, true, true`)
+			end
+		end)
+	end)
+
 	Describe('Observer:getZoneOfPlayer', function()
 		Test('Returns the current zone for a player inside, and nil outside.', function()
 			local zoneA = Zone.new({ cframe = CFrame.identity, size = Vector3.one * 10 })
@@ -2094,6 +2285,686 @@ return function(Tiniest: Tiniest)
 			group:destroy()
 			zone:destroy()
 			part:Destroy()
+		end)
+	end)
+
+	Describe('Observer handoffs', function()
+		local function setup(position: Vector3)
+			local entity = { Position = position }
+			local zoneHigh = Zone.new({ cframe = CFrame.new(position), size = Vector3.one * 10 })
+			local zoneLow = Zone.new({ cframe = CFrame.new(position), size = Vector3.one * 10 })
+			return entity, zoneHigh, zoneLow
+		end
+
+		Test('Unsubscribing a higher priority observer hands entities that stand still to a lower one.', function()
+			local entity, zoneHigh, zoneLow = setup(Vector3.new(-9000, 0, 9000))
+			local group = Group.new({ entities = { entity }, autoClean = false })
+			local high = Observer.new({ zones = { zoneHigh }, groups = { group }, priority = 2, safety = false })
+			local low = Observer.new({ zones = { zoneLow }, groups = { group }, priority = 1, safety = false })
+			QuickZone:update(1)
+			QuickZone:update(1)
+			Expect(high:getZoneOfEntity(entity)).is(zoneHigh)
+			Expect(low:getZoneOfEntity(entity)).is(nil)
+
+			high:unsubscribe(group)
+			QuickZone:update(1)
+
+			Expect(low:getZoneOfEntity(entity)).is(zoneLow)
+
+			high:destroy()
+			low:destroy()
+			group:destroy()
+			zoneHigh:destroy()
+			zoneLow:destroy()
+		end)
+
+		Test(
+			'Removing an entity from a higher priority group hands it to a lower one while it stands still.',
+			function()
+				local entity, zoneHigh, zoneLow = setup(Vector3.new(-9000, 0, 9100))
+				local groupHigh = Group.new({ entities = { entity }, autoClean = false })
+				local groupLow = Group.new({ entities = { entity }, autoClean = false })
+				local high =
+					Observer.new({ zones = { zoneHigh }, groups = { groupHigh }, priority = 2, safety = false })
+				local low = Observer.new({ zones = { zoneLow }, groups = { groupLow }, priority = 1, safety = false })
+				QuickZone:update(1)
+				QuickZone:update(1)
+				Expect(high:getZoneOfEntity(entity)).is(zoneHigh)
+
+				groupHigh:remove(entity)
+				QuickZone:update(1)
+
+				Expect(low:getZoneOfEntity(entity)).is(zoneLow)
+
+				high:destroy()
+				low:destroy()
+				groupHigh:destroy()
+				groupLow:destroy()
+				zoneHigh:destroy()
+				zoneLow:destroy()
+			end
+		)
+	end)
+
+	Describe('Observer callbacks that change state', function()
+		local function setup(position: Vector3)
+			local entity = { Position = position }
+			local group = Group.new({ entities = { entity }, autoClean = false })
+			local zone = Zone.new({ cframe = CFrame.new(position), size = Vector3.one * 10 })
+			local observers = {
+				Observer.new({ zones = { zone }, groups = { group }, safety = false }),
+				Observer.new({ zones = { zone }, groups = { group }, safety = false }),
+			}
+			return entity, group, zone, observers
+		end
+
+		Test('An entity removed by one observer is not entered by another in the same tick.', function()
+			local _, group, zone, observers = setup(Vector3.new(9000, 0, 9000))
+			local enters = 0
+			for _, observer in observers do
+				observer:onEnter(function(entered)
+					enters += 1
+					QuickZone:removeEntity(entered)
+				end)
+			end
+			QuickZone:update(1)
+
+			Expect(enters).is(1)
+			for _, observer in observers do
+				Expect(#observer:getEntitiesInside()).is(0)
+			end
+
+			for _, observer in observers do
+				observer:destroy()
+			end
+			group:destroy()
+			zone:destroy()
+		end)
+
+		Test('A zone destroyed by one observer is not entered by another in the same tick.', function()
+			local entity, group, zone, observers = setup(Vector3.new(9000, 0, 9100))
+			local enteredZones = {}
+			local destroyed = false
+			for _, observer in observers do
+				observer:onEnter(function(_, enteredZone)
+					table.insert(enteredZones, enteredZone or false)
+					if not destroyed then
+						destroyed = true
+						zone:destroy()
+					end
+				end)
+			end
+			QuickZone:update(1)
+			QuickZone:update(1)
+
+			Expect(#enteredZones).is(1)
+			Expect(enteredZones[1]).is(zone)
+			for _, observer in observers do
+				Expect(observer:getZoneOfEntity(entity)).is(nil)
+			end
+
+			for _, observer in observers do
+				observer:destroy()
+			end
+			group:destroy()
+		end)
+
+		Test("An observer changed by another observer's callback is not entered in the same tick.", function()
+			local changes: { [string]: (any, any, any) -> () } = {
+				disable = function(observer)
+					observer:setEnabled(false)
+				end,
+				unsubscribe = function(observer, group)
+					observer:unsubscribe(group)
+				end,
+				remove = function(_, group, entity)
+					group:remove(entity)
+				end,
+				detach = function(observer, _, _, zone)
+					observer:detach(zone)
+				end,
+			}
+
+			local x = 0
+			for name, change in changes do
+				x += 100
+				local position = Vector3.new(9000 + x, 0, 9800)
+				local entity = { Position = position }
+				local zone = Zone.new({ cframe = CFrame.new(position), size = Vector3.one * 10 })
+				local groups = {
+					Group.new({ entities = { entity }, autoClean = false }),
+					Group.new({ entities = { entity }, autoClean = false }),
+				}
+				local observers = {
+					Observer.new({ zones = { zone }, groups = { groups[1] }, safety = false }),
+					Observer.new({ zones = { zone }, groups = { groups[2] }, safety = false }),
+				}
+				local enters, exits = 0, 0
+				for i, observer in observers do
+					local other = 3 - i
+					observer:onEnter(function()
+						enters += 1
+						change(observers[other], groups[other], entity, zone)
+					end)
+					observer:onExit(function()
+						exits += 1
+					end)
+				end
+				QuickZone:update(1)
+				QuickZone:update(1)
+
+				for _, observer in observers do
+					observer:destroy()
+				end
+				for _, group in groups do
+					group:destroy()
+				end
+				zone:destroy()
+
+				Expect(`{name}: {enters} enter(s), {exits} exit(s)`).is(`{name}: 1 enter(s), 1 exit(s)`)
+			end
+		end)
+
+		Test('An observer changed in a way that keeps it watching still enters in the same tick.', function()
+			local entity, group, zone, observers = setup(Vector3.new(9000, 0, 9900))
+			local extraGroup = Group.new({ autoClean = false })
+			local enters = 0
+			for i, observer in observers do
+				local other = observers[3 - i]
+				observer:onEnter(function()
+					enters += 1
+					other:setPrecision(0.2)
+					extraGroup:add(entity)
+				end)
+			end
+			QuickZone:update(1)
+
+			for _, observer in observers do
+				observer:destroy()
+			end
+			extraGroup:destroy()
+			group:destroy()
+			zone:destroy()
+
+			Expect(enters).is(2)
+		end)
+
+		Test('An unsafe exit callback that errors does not break other observers.', function()
+			local start, finish = Vector3.new(9000, 0, 10000), Vector3.new(9000, 0, 10100)
+			local entity = { Position = start }
+			local group = Group.new({ entities = { entity }, autoClean = false })
+			local zoneA = Zone.new({ cframe = CFrame.new(start), size = Vector3.one * 10 })
+			local zoneB = Zone.new({ cframe = CFrame.new(finish), size = Vector3.one * 10 })
+			local failing = Observer.new({ zones = { zoneA }, groups = { group }, safety = false })
+			local other = Observer.new({ zones = { zoneB }, groups = { group }, safety = false })
+			QuickZone:update(1)
+			Expect(failing:getZoneOfEntity(entity)).is(zoneA)
+
+			failing:onExit(function()
+				error('exit failed')
+			end)
+			entity.Position = finish
+			pcall(QuickZone.update, QuickZone, 1)
+			QuickZone:update(1)
+			local entered = other:getZoneOfEntity(entity)
+
+			-- Leaving must still exit the other observer
+			entity.Position = Vector3.new(9000, 0, 10200)
+			QuickZone:update(1)
+			local left = other:getZoneOfEntity(entity)
+
+			failing:destroy()
+			other:destroy()
+			group:destroy()
+			zoneA:destroy()
+			zoneB:destroy()
+
+			Expect(entered).is(zoneB)
+			Expect(left).is(nil)
+		end)
+	end)
+
+	Describe('Observer teardown', function()
+		Test('Destroying a zone just detached from an observer exits its entities with that zone.', function()
+			local position = Vector3.new(9000, 0, 9200)
+			local entity = { Position = position }
+			local group = Group.new({ entities = { entity }, autoClean = false })
+			local zone = Zone.new({ cframe = CFrame.new(position), size = Vector3.one * 10 })
+			local observer = Observer.new({ zones = { zone }, groups = { group }, safety = false })
+			QuickZone:update(1)
+			Expect(observer:getZoneOfEntity(entity)).is(zone)
+
+			local exitedZone: any = 'none'
+			observer:onExit(function(_, exited)
+				exitedZone = exited
+			end)
+			observer:detach(zone)
+			zone:destroy()
+			QuickZone:update(1)
+
+			Expect(exitedZone).is(zone)
+			Expect(#observer:getEntitiesInside()).is(0)
+
+			observer:destroy()
+			group:destroy()
+		end)
+
+		Test('A zone is fully destroyed even when an unsafe exit callback errors.', function()
+			local position = Vector3.new(9000, 0, 9500)
+			local entity = { Position = position }
+			local group = Group.new({ entities = { entity }, autoClean = false })
+			local zone = Zone.new({ cframe = CFrame.new(position), size = Vector3.one * 10 })
+			local observer = Observer.new({ zones = { zone }, groups = { group }, safety = false })
+			QuickZone:update(1)
+			Expect(observer:getZoneOfEntity(entity)).is(zone)
+
+			observer:onExit(function()
+				error('exit failed')
+			end)
+			local id = zone:getId()
+			local destroy = zone.destroy
+			pcall(destroy, zone)
+			pcall(destroy, zone)
+			QuickZone:rebuild()
+
+			local alive = State.zoneIdToZoneObj[id] ~= nil
+			local found = table.find(QuickZone:getZonesAtPoint(position), zone) ~= nil
+
+			observer:destroy()
+			group:destroy()
+
+			Expect(alive).is(false)
+			Expect(found).is(false)
+		end)
+
+		Test('Destroying an observer leaves no attachment state on its zones.', function()
+			local zone = Zone.new({ cframe = CFrame.new(9000, 0, 9300), size = Vector3.one * 10 })
+			local observer = Observer.new({ zones = { zone }, groups = {} })
+			observer:destroy()
+
+			Expect(State.zoneAttachedObservers[(zone :: any).slot]).is(nil)
+			zone:destroy()
+		end)
+
+		Test('Attaching an attached zone or detaching an unattached one records no zone change.', function()
+			local zone = Zone.new({ cframe = CFrame.new(9000, 0, 9400), size = Vector3.one * 10 })
+			local observer = Observer.new({ zones = { zone }, groups = {} })
+			local other = Observer.new({ zones = {}, groups = {} })
+			QuickZone:rebuild()
+			local version = State.staticVersion
+
+			observer:attach(zone)
+			other:detach(zone)
+			QuickZone:rebuild()
+
+			Expect(State.staticVersion).is(version)
+
+			observer:destroy()
+			other:destroy()
+			zone:destroy()
+		end)
+	end)
+
+	Describe('Removal from callbacks', function()
+		local function place(index: number): Vector3
+			return Vector3.new(12000 + index * 100, 0, 12000)
+		end
+
+		Test('Removing an entity whose exit callback removes it from its other groups does not error.', function()
+			local position = place(1)
+			local entity = { Position = position }
+			local groupA = Group.new({ entities = { entity }, autoClean = false })
+			local groupB = Group.new({ entities = { entity }, autoClean = false })
+			local zone = Zone.new({ cframe = CFrame.new(position), size = Vector3.one * 10 })
+			local observer = Observer.new({ zones = { zone }, groups = { groupA }, safety = false })
+			QuickZone:update(1)
+			Expect(observer:getZoneOfEntity(entity)).is(zone)
+
+			observer:onExit(function(exited)
+				QuickZone:removeEntity(exited)
+			end)
+			local ok, err = pcall(function()
+				groupA:remove(entity)
+			end)
+
+			Expect(if ok then true else err).is(true)
+			Expect(table.find(QuickZone:getEntities(), entity)).is(nil)
+			Expect(groupB:contains(entity)).is(false)
+
+			observer:destroy()
+			groupA:destroy()
+			groupB:destroy()
+			zone:destroy()
+		end)
+
+		Test('Destroying a group whose exit callbacks remove its entities from other groups finishes.', function()
+			local position = place(2)
+			local entities = { { Position = position }, { Position = position } }
+			local groupA = Group.new({ entities = entities, autoClean = false })
+			local groupB = Group.new({ entities = entities, autoClean = false })
+			local zone = Zone.new({ cframe = CFrame.new(position), size = Vector3.one * 10 })
+			local observer = Observer.new({ zones = { zone }, groups = { groupA }, safety = false })
+			QuickZone:update(1)
+
+			observer:onExit(function(exited)
+				QuickZone:removeEntity(exited)
+			end)
+			local ok, err = pcall(function()
+				groupA:destroy()
+			end)
+
+			Expect(if ok then true else err).is(true)
+			Expect(table.find(QuickZone:getGroups(), groupA)).is(nil)
+
+			observer:destroy()
+			groupB:destroy()
+			zone:destroy()
+		end)
+
+		Test('Unsubscribing exits every entity even when exit callbacks remove entities from the group.', function()
+			local position = place(3)
+			local entities = {}
+			for i = 1, 4 do
+				entities[i] = { Position = position + Vector3.new(i, 0, 0) }
+			end
+			local group = Group.new({ entities = entities, autoClean = false })
+			local zone = Zone.new({ cframe = CFrame.new(position), size = Vector3.one * 20 })
+			local observer = Observer.new({ zones = { zone }, groups = { group }, safety = false })
+			QuickZone:update(1)
+			Expect(#observer:getEntitiesInside()).is(4)
+
+			local exited = {}
+			observer:onExit(function(entity)
+				exited[entity] = true
+				group:remove(entity)
+			end)
+			observer:unsubscribe(group)
+
+			for _, entity in entities do
+				Expect(exited[entity]).is(true)
+			end
+			Expect(#observer:getEntitiesInside()).is(0)
+
+			observer:destroy()
+			group:destroy()
+			zone:destroy()
+		end)
+
+		Test('A callback that disconnects itself does not stop the next callback from firing.', function()
+			local position = place(4)
+			local entity = { Position = position }
+			local group = Group.new({ entities = { entity }, autoClean = false })
+			local zone = Zone.new({ cframe = CFrame.new(position), size = Vector3.one * 10 })
+			local observer = Observer.new({ zones = { zone }, groups = { group }, safety = false })
+
+			local firstFired, secondFired = false, false
+			local disconnectFirst
+			disconnectFirst = observer:onEnter(function()
+				firstFired = true
+				disconnectFirst()
+			end)
+			observer:onEnter(function()
+				secondFired = true
+			end)
+			QuickZone:update(1)
+
+			Expect(firstFired).is(true)
+			Expect(secondFired).is(true)
+
+			observer:destroy()
+			group:destroy()
+			zone:destroy()
+		end)
+
+		Test('Disconnecting callbacks after the observer is destroyed does not error.', function()
+			local observer = Observer.new({ zones = {}, groups = {} })
+			local disconnectEnter = observer:onEnter(function() end)
+			local disconnectObserve = observer:observe(function() end)
+			observer:destroy()
+
+			local ok, err = pcall(function()
+				disconnectEnter()
+				disconnectObserve()
+			end)
+			Expect(if ok then true else err).is(true)
+		end)
+	end)
+
+	Describe('Destroying twice', function()
+		Test('An observer destroyed again from its onDestroy callback does not error.', function()
+			local observer = Observer.new({ zones = {}, groups = {} })
+			local fired = 0
+			observer:onDestroy(function()
+				fired += 1
+				if fired == 1 then
+					observer:destroy()
+				end
+			end)
+
+			local ok, err = pcall(function()
+				observer:destroy()
+			end)
+			Expect(if ok then true else err).is(true)
+			Expect(fired).is(1)
+		end)
+
+		Test('An onDestroy callback that disconnects itself does not skip the next one.', function()
+			local observer = Observer.new({ zones = {}, groups = {} })
+			local group = Group.new()
+			local secondFired = { observer = false, group = false }
+			for name, object in { observer = observer, group = group } :: { [string]: any } do
+				local disconnect
+				disconnect = object:onDestroy(function()
+					disconnect()
+				end)
+				object:onDestroy(function()
+					secondFired[name] = true
+				end)
+			end
+
+			observer:destroy()
+			group:destroy()
+			Expect(secondFired.observer).is(true)
+			Expect(secondFired.group).is(true)
+		end)
+
+		Test('A group destroyed again from its onDestroy callback does not error.', function()
+			local group = Group.new({ entities = { { Position = Vector3.zero } }, autoClean = false })
+			local fired = 0
+			group:onDestroy(function()
+				fired += 1
+				if fired == 1 then
+					group:destroy()
+				end
+			end)
+
+			local ok, err = pcall(function()
+				group:destroy()
+			end)
+			Expect(if ok then true else err).is(true)
+			Expect(fired).is(1)
+		end)
+
+		Test('Destroying a zone, observer or group a second time does nothing.', function()
+			local zone = Zone.new({ cframe = CFrame.new(12000, 0, 12500), size = Vector3.one })
+			local observer = Observer.new({ zones = {}, groups = {} })
+			local group = Group.new()
+			for _, object in { zone, observer, group } :: { any } do
+				object:destroy()
+				local ok, err = pcall(function()
+					object:destroy()
+				end)
+				Expect(if ok then true else err).is(true)
+			end
+		end)
+	end)
+
+	Describe('Zone occupancy bookkeeping', function()
+		local function place(index: number): Vector3
+			return Vector3.new(12000 + index * 100, 0, 12600)
+		end
+
+		Test('Leaves nothing behind once the entities have left a detached zone.', function()
+			local position = place(1)
+			local entity = { Position = position }
+			local group = Group.new({ entities = { entity }, autoClean = false })
+			local zone = Zone.new({ cframe = CFrame.new(position), size = Vector3.one * 10 })
+			local observer = Observer.new({ zones = { zone }, groups = { group }, safety = false })
+			QuickZone:update(1)
+
+			for _ = 1, 3 do
+				observer:detach(zone)
+				QuickZone:update(1)
+				Expect(observer:getZoneOfEntity(entity)).is(nil)
+				observer:attach(zone)
+				QuickZone:update(1)
+				Expect(observer:getZoneOfEntity(entity)).is(zone)
+			end
+			observer:detach(zone)
+			QuickZone:update(1)
+
+			Expect(State.zoneOccupants[zone:getId()]).is(nil)
+
+			observer:destroy()
+			group:destroy()
+			zone:destroy()
+		end)
+
+		Test('Leaves nothing behind when the observer, group or entity goes away.', function()
+			local zones = {}
+			local teardowns = {
+				function(observer, _, _)
+					observer:destroy()
+				end,
+				function(_, group, _)
+					group:destroy()
+				end,
+				function(_, _, entity)
+					QuickZone:removeEntity(entity)
+				end,
+				function(observer, _, _)
+					observer:setEnabled(false)
+				end,
+			}
+			local cleanups = {}
+			for i, teardown in teardowns do
+				local position = place(i + 1)
+				local entity = { Position = position }
+				local group = Group.new({ entities = { entity }, autoClean = false })
+				local zone = Zone.new({ cframe = CFrame.new(position), size = Vector3.one * 10 })
+				local observer = Observer.new({ zones = { zone }, groups = { group }, safety = false })
+				QuickZone:update(1)
+				Expect(observer:getZoneOfEntity(entity)).is(zone)
+
+				teardown(observer, group, entity)
+				table.insert(zones, zone)
+				table.insert(cleanups, observer)
+				table.insert(cleanups, group)
+			end
+
+			for _, zone in zones do
+				Expect(State.zoneOccupants[zone:getId()]).is(nil)
+			end
+
+			for _, object in cleanups do
+				object:destroy()
+			end
+			for _, zone in zones do
+				zone:destroy()
+			end
+		end)
+
+		Test('Leaves nothing behind when an entity moves between zones of one observer.', function()
+			local position = place(6)
+			local entity = { Position = position }
+			local group = Group.new({ entities = { entity }, autoClean = false })
+			local first = Zone.new({ cframe = CFrame.new(position), size = Vector3.one * 10 })
+			local second = Zone.new({ cframe = CFrame.new(position + Vector3.xAxis * 20), size = Vector3.one * 10 })
+			local observer = Observer.new({ zones = { first, second }, groups = { group }, safety = false })
+			QuickZone:update(1)
+			entity.Position = position + Vector3.xAxis * 20
+			QuickZone:update(1)
+			Expect(observer:getZoneOfEntity(entity)).is(second)
+
+			Expect(State.zoneOccupants[first:getId()]).is(nil)
+			Expect(State.zoneOccupants[second:getId()][observer:getId()]).is(1)
+
+			observer:destroy()
+			Expect(State.zoneOccupants[second:getId()]).is(nil)
+
+			group:destroy()
+			first:destroy()
+			second:destroy()
+		end)
+	end)
+
+	Describe('Disabling from callbacks', function()
+		Test('Disabling exits every entity even when exit callbacks subscribe more groups.', function()
+			local position = Vector3.new(12000, 0, 12900)
+			local zone = Zone.new({ cframe = CFrame.new(position), size = Vector3.one * 40 })
+			local observer = Observer.new({ zones = { zone }, groups = {}, safety = false })
+			local groups, entities = {}, {}
+			for i = 1, 8 do
+				entities[i] = { Position = position + Vector3.new(i, 0, 0) }
+				groups[i] = Group.new({ entities = { entities[i] }, autoClean = false })
+				observer:subscribe(groups[i])
+			end
+			QuickZone:update(1)
+			Expect(#observer:getEntitiesInside()).is(8)
+
+			local added = {}
+			observer:onExit(function()
+				for _ = 1, 64 do
+					local group = Group.new()
+					table.insert(added, group)
+					observer:subscribe(group)
+				end
+			end)
+			observer:setEnabled(false)
+
+			for _, entity in entities do
+				Expect(observer:getZoneOfEntity(entity)).is(nil)
+			end
+
+			observer:destroy()
+			for _, group in groups do
+				group:destroy()
+			end
+			for _, group in added do
+				group:destroy()
+			end
+			zone:destroy()
+		end)
+	end)
+
+	Describe('Nested updates', function()
+		Test('An update called from inside a callback does not cost other entities their entries.', function()
+			local position = Vector3.new(12000, 0, 12800)
+			local entities = { { Position = position }, { Position = position + Vector3.xAxis } }
+			local group = Group.new({ entities = entities, autoClean = false })
+			local zone = Zone.new({ cframe = CFrame.new(position), size = Vector3.one * 10 })
+			local first = Observer.new({ zones = { zone }, groups = { group }, safety = false })
+			local second = Observer.new({ zones = { zone }, groups = { group }, safety = false })
+			local nested = false
+			first:onEnter(function()
+				if not nested then
+					nested = true
+					QuickZone:update(1)
+				end
+			end)
+
+			QuickZone:update(1)
+			QuickZone:update(1)
+
+			for _, entity in entities do
+				Expect(first:getZoneOfEntity(entity)).is(zone)
+				Expect(second:getZoneOfEntity(entity)).is(zone)
+			end
+
+			first:destroy()
+			second:destroy()
+			group:destroy()
+			zone:destroy()
 		end)
 	end)
 end

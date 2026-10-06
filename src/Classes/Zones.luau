@@ -9,6 +9,7 @@
 ]=]
 
 local Types = require(script.Parent.Parent.Types)
+local Destroyed = require(script.Parent.Parent.Utils.Destroyed)
 
 local Zones = {}
 Zones.__index = Zones
@@ -332,12 +333,13 @@ end
 	@within Zones
 ]=]
 function Zones.destroy(self: Types.InternalZones)
-	if self.onDestroyCallbacks then
-		for _, callback in self.onDestroyCallbacks do
-			task.spawn(callback)
-		end
-		table.clear(self.onDestroyCallbacks)
+	-- A callback below may destroy the zones again
+	if self.destroyed then
+		return
 	end
+	self.destroyed = true
+
+	Destroyed.fireCallbacks(self.onDestroyCallbacks)
 
 	for _, cleanup in self.onDestroyObserverCleanups do
 		cleanup()
@@ -353,7 +355,7 @@ function Zones.destroy(self: Types.InternalZones)
 	table.clear(self.onDestroyObserverCleanups)
 	table.clear(self.onDestroyZoneCleanups)
 
-	setmetatable(self :: any, nil)
+	setmetatable(self :: any, Destroyed.metatable)
 end
 
 -- private

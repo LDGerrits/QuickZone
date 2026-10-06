@@ -6,8 +6,10 @@ local RunService = game:GetService('RunService')
 
 local Config = require(script.Parent.Parent.Config)
 local Types = require(script.Parent.Parent.Types)
+local Callbacks = require(script.Parent.Callbacks)
 local LinearBVH = require(script.Parent.Parent.Utils.LinearBVH)
 local Log = require(script.Parent.Parent.Utils.Log)
+local Memberships = require(script.Parent.Memberships)
 local State = require(script.Parent.State)
 local ZoneShapes = require(script.Parent.ZoneShapes)
 local ZoneChanges = require(script.Parent.ZoneChanges)
@@ -15,9 +17,13 @@ local ZoneChanges = require(script.Parent.ZoneChanges)
 local queryPoint = LinearBVH.queryPoint
 local touches = ZoneChanges.touches
 local containsPoint = ZoneShapes.containsPoint
+local fireCallback = Callbacks.fire
+local moveMembership = Memberships.move
+local exitMembership = Memberships.exit
+local isSubscribed = Memberships.isSubscribed
 
-local staticCFrames = State.staticCFrames
-local dynamicCFrames = State.dynamicCFrames
+local staticSlots = State.staticSlots
+local dynamicSlots = State.dynamicSlots
 local shapeBoundsMin = State.shapeBoundsMin
 local shapeBoundsMax = State.shapeBoundsMax
 local shapePositions = State.shapePositions
@@ -31,7 +37,6 @@ local autoSyncZones = State.autoSyncZones
 local observerPriorityMap = State.observerPriorityMap
 local observerTrackingEntities = State.observerTrackingEntities
 local observerEnteredCallbacks = State.observerEnteredCallbacks
-local observerExitedCallbacks = State.observerExitedCallbacks
 local observerTransitionedCallbacks = State.observerTransitionedCallbacks
 local observerEnabled = State.observerEnabled
 local observerSafety = State.observerSafety
@@ -250,7 +255,7 @@ local function processZoneHit(slot: number)
 end
 
 local function queryTree(tree: Types.Tree, position: Vector3)
-	local hitCount = queryPoint(tree, position, ctx_hits)
+	local hitCount = queryPoint(tree, position, ctx_hits, 0)
 	for i = 1, hitCount do
 		local slot = ctx_hits[i]
 		local observerId = zoneSoleObserver[slot]
@@ -274,27 +279,9 @@ local function queryTree(tree: Types.Tree, position: Vector3)
 	end
 end
 
-local function fireCallback(
-	callbacks: { (any, Types.Zone, Types.Entity) -> () },
-	reference: any,
-	zone: Types.Zone,
-	entity: any,
-	safety: boolean
-)
-	if safety then
-		for _, callback in callbacks do
-			task.spawn(callback, reference, zone, entity)
-		end
-	else
-		for _, callback in callbacks do
-			callback(reference, zone, entity)
-		end
-	end
-end
-
 local Scheduler = {}
 
-function Scheduler.update(dt: number)
+local function runTick(dt: number)
 	local start = os.clock()
 
 	-- Route entities that have changed groups or observers since the last update
@@ -321,28 +308,15 @@ function Scheduler.update(dt: number)
 
 		if autoSyncTimer >= syncInterval then
 			autoSyncTimer = 0
-			local needsRebuild = false
 
 			for slot, zone in autoSyncZones do
 				local reference = zone.reference
-				if not reference then
-					continue
+				if reference then
+					ZoneShapes.setCFrame(
+						slot,
+						if reference:IsA('Attachment') then reference.WorldCFrame else reference.CFrame
+					)
 				end
-
-				local newCF = reference:IsA('Attachment') and reference.WorldCFrame or reference.CFrame
-				local oldCF = dynamicCFrames[slot]
-
-				if oldCF == newCF then
-					continue
-				end
-
-				dynamicCFrames[slot] = newCF
-				ZoneShapes.refresh(slot)
-				needsRebuild = true
-			end
-
-			if needsRebuild then
-				State.pendingDynamicRebuild = true
 			end
 		end
 	end
@@ -463,26 +437,13 @@ function Scheduler.update(dt: number)
 				local current = data.activeObserverMemberships
 
 				-- Exits
-				for observerId, oldZoneId in current do
+				for observerId in current do
 					local newPri = ctx_candidatePriority[observerId]
 					if newPri and newPri >= ctx_highestWin then
 						continue
 					end
 
-					current[observerId] = nil
-					if observerTrackingEntities[observerId] then
-						observerTrackingEntities[observerId][entity] = nil
-					end
-
-					local cbs = observerExitedCallbacks[observerId]
-					if not cbs then
-						continue
-					end
-
-					local safety = observerSafety[observerId]
-					local zone = zoneIdToZoneObj[oldZoneId]
-					local reference = entityToReference[entity] or entity
-					fireCallback(cbs, reference, zone, entity, safety)
+					exitMembership(observerId, entity, data)
 				end
 
 				-- Entries & Transitions
@@ -503,39 +464,52 @@ function Scheduler.update(dt: number)
 						continue
 					end
 
+					-- An earlier callback may have removed the entity or destroyed the zone
+					local zone = zoneIdToZoneObj[zoneIdx]
+					if entityData[entity] ~= data or not zone then
+						continue
+					end
+
+					-- Or changed the observer, so the entity is checked again next tick
+					local attached = zoneAttachedObservers[zone.slot]
+					if
+						observerEnabled[observerId] == false
+						or not attached
+						or not table.find(attached, observerId)
+						or not isSubscribed(entity, observerId)
+					then
+						data.logicVersion = -1
+						continue
+					end
+
 					local currentZoneId = current[observerId]
 					if currentZoneId == zoneIdx then
 						continue
 					end
 
-					-- Update the tracker.
-					current[observerId] = zoneIdx
-					observerTrackingEntities[observerId][entity] = zoneIdx
-					local safety = observerSafety[observerId]
+					moveMembership(observerId, entity, data, zoneIdx)
 
-					if not currentZoneId then -- New entry
-						local cbs = observerEnteredCallbacks[observerId]
-						if not cbs then
-							continue
-						end
-
-						local zone = zoneIdToZoneObj[zoneIdx]
-						local reference = entityToReference[entity] or entity
-						fireCallback(cbs, reference, zone, entity, safety)
-					else -- Transition
-						local cbs = observerTransitionedCallbacks[observerId]
-						if not cbs then
-							continue
-						end
-
-						local zone = zoneIdToZoneObj[zoneIdx]
-						local reference = entityToReference[entity] or entity
-						fireCallback(cbs, reference, zone, entity, safety)
-					end
+					-- Entry if it was in none of the observer's zones, transition otherwise
+					local reference = entityToReference[entity] or entity
+					fireCallback(
+						if currentZoneId then observerTransitionedCallbacks else observerEnteredCallbacks,
+						observerId,
+						reference,
+						zone,
+						entity,
+						observerSafety[observerId]
+					)
 				end
 			end
 
-			idx += 1
+			-- Callbacks may have removed entities, swapping another into this index
+			if list[idx] == entity then
+				idx += 1
+			end
+			totalEntities = #list
+			if totalEntities == 0 then
+				break
+			end
 			if idx > totalEntities then
 				idx = 1
 			end
@@ -556,6 +530,23 @@ function Scheduler.update(dt: number)
 		if (os.clock() - start) > frameBudget then
 			break
 		end
+	end
+end
+
+-- Set while a tick runs. A callback updating again would clobber the tick in progress,
+-- so that update is skipped and its work is left to the next tick
+local ticking = false
+
+function Scheduler.update(dt: number)
+	if ticking then
+		return
+	end
+
+	ticking = true
+	local ok, trace = xpcall(runTick, debug.traceback, dt)
+	ticking = false
+	if not ok then
+		error(trace, 0)
 	end
 end
 
@@ -599,12 +590,12 @@ end
 
 function Scheduler.rebuildTrees()
 	if State.pendingDynamicRebuild then
-		updateTree(dynamicTree, dynamicCFrames)
+		updateTree(dynamicTree, dynamicSlots)
 		State.pendingDynamicRebuild = false
 	end
 
 	if State.pendingStaticRebuild then
-		updateTree(staticTree, staticCFrames)
+		updateTree(staticTree, staticSlots)
 		State.pendingStaticRebuild = false
 	end
 

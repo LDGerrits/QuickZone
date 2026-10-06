@@ -10,14 +10,16 @@
 local Players = game:GetService('Players')
 local RunService = game:GetService('RunService')
 
+local Callbacks = require(script.Parent.Parent.Core.Callbacks)
 local Config = require(script.Parent.Parent.Config)
+local Memberships = require(script.Parent.Parent.Core.Memberships)
 local State = require(script.Parent.Parent.Core.State)
 local Types = require(script.Parent.Parent.Types)
-local LinearBVH = require(script.Parent.Parent.Utils.LinearBVH)
+local Destroyed = require(script.Parent.Parent.Utils.Destroyed)
 local Log = require(script.Parent.Parent.Utils.Log)
 local ZoneShapes = require(script.Parent.Parent.Core.ZoneShapes)
 
-local queryPoint = LinearBVH.queryPoint
+local leavesAtPoint = ZoneShapes.leavesAtPoint
 local leafContainsPoint = ZoneShapes.leafContainsPoint
 
 local hasAttachedMap = {} :: { [number]: boolean }
@@ -27,11 +29,7 @@ local dirtyProfiles = State.dirtyProfiles
 local dirtyTopology = State.dirtyTopology
 local zoneAttachedObservers = State.zoneAttachedObservers
 
-local dynamicTree = State.dynamicTree
-local staticTree = State.staticTree
-
 local queryHits = {} :: { number }
-local queryTrees = { dynamicTree, staticTree }
 
 local IS_CLIENT = RunService:IsClient()
 
@@ -54,10 +52,8 @@ local function updateAllEntitiesForObserver(observerId: number)
 end
 
 local function disconnectObserverFromGroup(observerId: number, group: Types.InternalGroup)
-	local safety = State.observerSafety[observerId]
-	local isEnabled = State.observerEnabled[observerId]
-
-	for _, entity in group.entities do
+	-- Cloned, as exit callbacks may remove entities from the group, swapping later ones into visited slots
+	for _, entity in table.clone(group.entities) do
 		local data = State.entityData[entity]
 		if not data then
 			continue
@@ -65,46 +61,15 @@ local function disconnectObserverFromGroup(observerId: number, group: Types.Inte
 
 		dirtyProfiles[entity] = true
 		dirtyTopology[entity] = true
+		-- Another observer may take over an entity that stands still
+		data.logicVersion = -1
 
-		local oldZoneId = data.activeObserverMemberships[observerId]
-		if not oldZoneId then
+		-- Disabled observers let go of every entity
+		if State.observerEnabled[observerId] and Memberships.isSubscribed(entity, observerId) then
 			continue
 		end
 
-		local stillTracked = false
-
-		if isEnabled then
-			for groupId in State.entityToGroups[entity] do
-				if State.groupToObservers[groupId] and State.groupToObservers[groupId][observerId] then
-					stillTracked = true
-					break
-				end
-			end
-		end
-
-		if stillTracked then
-			continue
-		end
-
-		data.activeObserverMemberships[observerId] = nil
-		if State.observerTrackingEntities[observerId] then
-			State.observerTrackingEntities[observerId][entity] = nil
-		end
-
-		local cbs = State.observerExitedCallbacks[observerId]
-		if not cbs then
-			continue
-		end
-
-		local z = State.zoneIdToZoneObj[oldZoneId]
-		local ref = State.entityToReference[entity] or entity
-		for _, fn in cbs do
-			if safety then
-				task.spawn(fn, ref, z, entity)
-			else
-				fn(ref, z, entity)
-			end
-		end
+		Memberships.exit(observerId, entity, data)
 	end
 end
 
@@ -247,6 +212,12 @@ function Observer.subscribe(self: Types.InternalObserver, group: Types.InternalG
 	for _, entity in group.entities do
 		dirtyProfiles[entity] = true
 		dirtyTopology[entity] = true
+
+		-- Entities that stand still are only re-queried near zone changes
+		local data = State.entityData[entity]
+		if data then
+			data.logicVersion = -1
+		end
 	end
 
 	return self
@@ -407,13 +378,7 @@ end
 	@return () -> () -- Disconnect function
 ]=]
 function Observer.onEnter(self: Types.InternalObserver, callback: (any, Types.Zone, Types.Entity) -> ()): () -> ()
-	table.insert(State.observerEnteredCallbacks[self.id], callback)
-	return function()
-		local idx = table.find(State.observerEnteredCallbacks[self.id], callback)
-		if idx then
-			table.remove(State.observerEnteredCallbacks[self.id], idx)
-		end
-	end
+	return Callbacks.connect(State.observerEnteredCallbacks, self.id, callback)
 end
 
 --[=[ 
@@ -426,13 +391,7 @@ end
 	@return () -> () -- Disconnect function
 ]=]
 function Observer.onExit(self: Types.InternalObserver, callback: (any, Types.Zone, Types.Entity) -> ()): () -> ()
-	table.insert(State.observerExitedCallbacks[self.id], callback)
-	return function()
-		local idx = table.find(State.observerExitedCallbacks[self.id], callback)
-		if idx then
-			table.remove(State.observerExitedCallbacks[self.id], idx)
-		end
-	end
+	return Callbacks.connect(State.observerExitedCallbacks, self.id, callback)
 end
 
 --[=[
@@ -911,14 +870,7 @@ end
 	@return () -> () -- Disconnect function
 ]=]
 function Observer.onTransition(self: Types.InternalObserver, callback: (any, Types.Zone, Types.Entity) -> ()): () -> ()
-	table.insert(State.observerTransitionedCallbacks[self.id], callback)
-
-	return function()
-		local idx = table.find(State.observerTransitionedCallbacks[self.id], callback)
-		if idx then
-			table.remove(State.observerTransitionedCallbacks[self.id], idx)
-		end
-	end
+	return Callbacks.connect(State.observerTransitionedCallbacks, self.id, callback)
 end
 
 --[=[ 
@@ -1103,19 +1055,17 @@ end
 function Observer.isPointInside(self: Types.InternalObserver, position: Vector3): boolean
 	local observerId = self.id
 
-	for _, tree in queryTrees do
-		local hitCount = queryPoint(tree, position, queryHits)
-		for i = 1, hitCount do
-			local hitId = queryHits[i]
+	local hitCount = leavesAtPoint(position, queryHits)
+	for i = 1, hitCount do
+		local hitId = queryHits[i]
 
-			local observers = zoneAttachedObservers[hitId]
-			if not observers or not table.find(observers, observerId) then
-				continue
-			end
+		local observers = zoneAttachedObservers[hitId]
+		if not observers or not table.find(observers, observerId) then
+			continue
+		end
 
-			if leafContainsPoint(hitId, position) then
-				return true
-			end
+		if leafContainsPoint(hitId, position) then
+			return true
 		end
 	end
 
@@ -1593,29 +1543,27 @@ end
 	@within Observer
 ]=]
 function Observer.destroy(self: Types.InternalObserver): ()
-	if self.onDestroyCallbacks then
-		for _, callback in self.onDestroyCallbacks do
-			task.spawn(callback)
-		end
-		table.clear(self.onDestroyCallbacks)
+	-- A callback below may destroy the observer again
+	if self.destroyed then
+		return
 	end
+	self.destroyed = true
 
+	Destroyed.fireCallbacks(self.onDestroyCallbacks)
+
+	-- Exits every entity
 	self:setEnabled(false)
 
+	-- Unlinked entities must be rerouted, also when the observer was already disabled
 	local id = self.id
+	updateAllEntitiesForObserver(id)
 	for _, observers in State.groupToObservers do
 		observers[id] = nil
 	end
 
-	for slot, attachedList in State.zoneAttachedObservers do
-		local idx = table.find(attachedList, id)
-		if idx then
-			local lastIdx = #attachedList
-			if idx ~= lastIdx then
-				attachedList[idx] = attachedList[lastIdx]
-			end
-			attachedList[lastIdx] = nil
-			State.zoneSoleObserver[slot] = if #attachedList == 1 then attachedList[1] else nil
+	for slot, attached in State.zoneAttachedObservers do
+		if table.find(attached, id) then
+			State.zoneSlotToZoneObj[slot]:detach(self)
 		end
 	end
 
@@ -1635,8 +1583,7 @@ function Observer.destroy(self: Types.InternalObserver): ()
 	hasAttachedMap[id] = nil
 	hasSubscribedMap[id] = nil
 
-	State.logicVersion += 1
-	setmetatable(self :: any, nil)
+	setmetatable(self :: any, Destroyed.metatable)
 end
 
 return Observer
