@@ -9,6 +9,8 @@ local TiniestFolder = TestFolder.Tiniest
 local Util = require(TestFolder.Util)
 
 local QuickZone = require(ReplicatedStorage.QuickZone)
+local State = require(ReplicatedStorage.QuickZone.Core.State)
+local LinearBVH = require(ReplicatedStorage.QuickZone.Utils.LinearBVH)
 local Zone = QuickZone.Zone
 local Group = QuickZone.Group
 local Observer = QuickZone.Observer
@@ -43,6 +45,38 @@ return function(Tiniest: Tiniest)
 			group:destroy()
 			zone:destroy()
 			part:Destroy()
+		end)
+
+		Test('Keeps ticking when callbacks remove entities from the bucket being ticked.', function()
+			local position = Vector3.new(9000, 0, -9000)
+			local entities = {}
+			for i = 1, 6 do
+				entities[i] = { Position = position + Vector3.new(i, 0, 0) }
+			end
+			local group = Group.new({ entities = entities, autoClean = false })
+			local zone = Zone.new({ cframe = CFrame.new(position), size = Vector3.one * 20 })
+			local observer = Observer.new({ zones = { zone }, groups = { group }, safety = false })
+			local entered = {}
+			observer:onEnter(function(entity)
+				entered[entity] = true
+				group:remove(entity)
+			end)
+
+			QuickZone:setFrameBudget(1000)
+			local ok, err = pcall(function()
+				QuickZone:update(1)
+				QuickZone:update(1)
+			end)
+			QuickZone:setFrameBudget(1)
+
+			Expect(if ok then true else err).is(true)
+			for _, entity in entities do
+				Expect(entered[entity]).is(true)
+			end
+
+			observer:destroy()
+			group:destroy()
+			zone:destroy()
 		end)
 	end)
 
@@ -703,6 +737,216 @@ return function(Tiniest: Tiniest)
 			for _, zone in farZones do
 				zone:destroy()
 			end
+		end)
+
+		Test(
+			'Yields every zone at the point exactly once when the trees are rebuilt in place mid-iteration.',
+			function()
+				local center = Vector3.new(-30000, 0, 0)
+				local zoneA = Zone.new({ cframe = CFrame.new(center), size = Vector3.one * 10, isDynamic = true })
+				local zoneB =
+					Zone.new({ cframe = CFrame.new(center + Vector3.one), size = Vector3.one * 10, isDynamic = true })
+				local otherZones = {}
+				for i = 1, 20 do
+					table.insert(
+						otherZones,
+						Zone.new({
+							cframe = CFrame.new(center + Vector3.one * (i * 50)),
+							size = Vector3.one,
+							isDynamic = true,
+						})
+					)
+				end
+				QuickZone:rebuild()
+
+				local iterator = QuickZone:iterZonesAtPoint(center)
+				local seen = {}
+				local first = iterator() :: any
+				seen[first] = 1
+
+				for i = 1, 3 do
+					table.insert(
+						otherZones,
+						Zone.new({
+							cframe = CFrame.new(center - Vector3.one * (i * 50)),
+							size = Vector3.one,
+							isDynamic = true,
+						})
+					)
+				end
+				QuickZone:rebuild()
+
+				for zone in iterator do
+					seen[zone] = (seen[zone] or 0) + 1
+				end
+
+				Expect(seen[zoneA]).is(1)
+				Expect(seen[zoneB]).is(1)
+
+				zoneA:destroy()
+				zoneB:destroy()
+				for _, zone in otherZones do
+					zone:destroy()
+				end
+			end
+		)
+
+		Test('Leaves the tree correct when zones move slightly during an unfinished iteration.', function()
+			local center = Vector3.new(-30000, 0, 3000)
+			local zones = {}
+			for i = 0, 9 do
+				local offset = Vector3.new(i * 20, 0, 0)
+				table.insert(
+					zones,
+					Zone.new({ cframe = CFrame.new(center + offset), size = Vector3.one * 10, isDynamic = true })
+				)
+			end
+			local function nudge(step: number)
+				for i, zone in zones do
+					zone:setCFrame(CFrame.new(center + Vector3.new((i - 1) * 20, step * 0.01, 0)))
+				end
+				QuickZone:rebuild()
+			end
+
+			for step = 1, 10 do
+				nudge(step)
+			end
+			Expect(State.dynamicTree.refitSkips).is(0)
+
+			local iterator = QuickZone:iterZonesAtPoint(center)
+			Expect(iterator()).is(zones[1])
+			nudge(11)
+			Expect(iterator()).is(nil)
+
+			for i, zone in zones do
+				local found = QuickZone:getZonesAtPoint(center + Vector3.new((i - 1) * 20, 0, 0))
+				Expect(table.find(found, zone)).never_is(nil)
+			end
+
+			for _, zone in zones do
+				zone:destroy()
+			end
+		end)
+
+		Test('Breaking out of an iteration does not make the next tree update allocate.', function()
+			local center = Vector3.new(-30000, 0, 6000)
+			local zones = {}
+			for i = 0, 9 do
+				local offset = Vector3.new(i * 20, 0, 0)
+				table.insert(
+					zones,
+					Zone.new({ cframe = CFrame.new(center + offset), size = Vector3.one * 10, isDynamic = true })
+				)
+			end
+			local function nudge(step: number)
+				for i, zone in zones do
+					zone:setCFrame(CFrame.new(center + Vector3.new((i - 1) * 20, step * 0.01, 0)))
+				end
+				QuickZone:rebuild()
+			end
+			for step = 1, 10 do
+				nudge(step)
+			end
+
+			local reallocations = 0
+			for step = 11, 20 do
+				local before = State.dynamicTree.buffer
+				for _ in QuickZone:iterZonesAtPoint(center) do
+					break
+				end
+				nudge(step)
+				if State.dynamicTree.buffer ~= before then
+					reallocations += 1
+				end
+			end
+
+			for _, zone in zones do
+				zone:destroy()
+			end
+			Expect(reallocations).is(0)
+		end)
+
+		Test('Never yields a zone destroyed while iterating.', function()
+			local center = Vector3.new(-30000, 0, 9000)
+			local zoneA = Zone.new({ cframe = CFrame.new(center), size = Vector3.one * 10 })
+			local zoneB = Zone.new({ cframe = CFrame.new(center), size = Vector3.one * 10 })
+			QuickZone:rebuild()
+
+			local iterator = QuickZone:iterZonesAtPoint(center)
+			local first = iterator()
+			local other = if first == zoneA then zoneB else zoneA
+			other:destroy()
+			QuickZone:rebuild()
+			local replacement = Zone.new({ cframe = CFrame.new(center), size = Vector3.one * 10 })
+
+			local rest = {}
+			for zone in iterator do
+				table.insert(rest, zone)
+			end
+
+			Expect(#rest).is(0)
+			first:destroy()
+			replacement:destroy()
+		end)
+	end)
+
+	Describe('Tree memory', function()
+		Test('Build scratch space shrinks once most zones are destroyed.', function()
+			local zones = {}
+			for i = 1, 20000 do
+				table.insert(zones, Zone.new({ cframe = CFrame.new(60000 + i * 4, 0, 0), size = Vector3.one }))
+			end
+			QuickZone:rebuild()
+			for _, zone in zones do
+				zone:destroy()
+			end
+			QuickZone:rebuild()
+
+			Expect(LinearBVH.scratchSize() < 32 * 1024).is(true)
+		end)
+
+		Test('Shrinks once most zones are destroyed.', function()
+			local trees = { State.staticTree, State.dynamicTree }
+			local zones = {}
+			for i = 1, 3000 do
+				local position = Vector3.new(50000 + i * 4, 0, 0)
+				table.insert(
+					zones,
+					Zone.new({ cframe = CFrame.new(position), size = Vector3.one, isDynamic = i % 2 == 0 })
+				)
+			end
+			QuickZone:rebuild()
+
+			for i = 1, 900 do
+				zones[i]:setCFrame(zones[i]:getCFrame() + Vector3.yAxis)
+			end
+			QuickZone:rebuild()
+
+			for _, zone in zones do
+				zone:destroy()
+			end
+			QuickZone:rebuild()
+
+			local zone = Zone.new({ cframe = CFrame.new(50000, 0, 0), size = Vector3.one })
+			local mover = Zone.new({ cframe = CFrame.new(50000, 0, 0), size = Vector3.one, isDynamic = true })
+			for i = 1, 20 do
+				zone:setCFrame(CFrame.new(50000, i, 0))
+				mover:setCFrame(CFrame.new(50000, i, 0))
+				QuickZone:rebuild()
+			end
+
+			local limit = 64 * 1024
+			for _, tree in trees do
+				Expect(buffer.len(tree.buffer) < limit).is(true)
+			end
+			for _, changes in { State.staticChanges, State.dynamicChanges } do
+				for _, slot in changes.history do
+					Expect(buffer.len(slot.tree.buffer) < limit).is(true)
+				end
+			end
+
+			zone:destroy()
+			mover:destroy()
 		end)
 	end)
 end

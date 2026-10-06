@@ -30,36 +30,60 @@ local INSERTION_SORT_LIMIT = 32
 local REFIT_LIMIT = 1.5
 local REFIT_BACKOFF = 8
 
+local SHRINK_MIN_NODES = 64
+local SHRINK_FACTOR = 4
+
 local LinearBVH = {}
 
+function LinearBVH.new(): Types.Tree
+	return { buffer = buffer.create(0), count = 0, cost = 0, refitSkips = 0, membersChanged = false }
+end
+
+local EMPTY_BUFFER = buffer.create(0)
+local EMPTY_BOUNDS = table.freeze({}) :: { [number]: Vector3 }
+
 local memberIds = {} :: { number }
-local codesA = buffer.create(0)
-local idsA = buffer.create(0)
-local codesB = buffer.create(0)
-local idsB = buffer.create(0)
+local codesA = EMPTY_BUFFER
+local idsA = EMPTY_BUFFER
+local codesB = EMPTY_BUFFER
+local idsB = EMPTY_BUFFER
 local radixCounts = table.create(RADIX_SIZE, 0) :: { number }
+local scratchOwner: Types.Tree? = nil
 
 local sortedCodes = codesA
 local sortedIds = idsA
-local buildBoundsMin = {} :: { [number]: Vector3 }
-local buildBoundsMax = {} :: { [number]: Vector3 }
-local buildBuffer = buffer.create(0)
+local buildBoundsMin = EMPTY_BOUNDS
+local buildBoundsMax = EMPTY_BOUNDS
+local buildBuffer = EMPTY_BUFFER
 local buildCost = 0
 
 local function halfArea(dx: number, dy: number, dz: number): number
 	return dx * dy + dy * dz + dz * dx
 end
 
-local function ensureScratch(count: number)
-	local size = count * 4
-	if buffer.len(codesA) >= size then
-		return
+local function prepareScratch(tree: Types.Tree, count: number)
+	local capacity = buffer.len(codesA) // 4
+	if capacity >= count then
+		if tree ~= scratchOwner or capacity <= SHRINK_MIN_NODES or capacity <= count * SHRINK_FACTOR then
+			return
+		end
 	end
-	size = (count + count // 2) * 4
+
+	scratchOwner = tree
+	local size = (count + count // 2) * 4
 	codesA = buffer.create(size)
 	idsA = buffer.create(size)
 	codesB = buffer.create(size)
 	idsB = buffer.create(size)
+	sortedCodes, sortedIds = codesA, idsA
+
+	if #memberIds > count then
+		memberIds = table.move(memberIds, 1, count, 1, table.create(count))
+	end
+end
+
+function LinearBVH.scratchSize(): number
+	return buffer.len(codesA)
 end
 
 local function insertionSort(count: number)
@@ -190,6 +214,16 @@ local function buildFlatTree(beginIndex: number, endIndex: number, offset: numbe
 	end
 end
 
+local function prepareBuffer(tree: Types.Tree, nodeCount: number): buffer
+	local buf = tree.buffer
+	local capacity = buffer.len(buf) // NODE_SIZE
+	if capacity < nodeCount or (capacity > SHRINK_MIN_NODES and capacity > nodeCount * SHRINK_FACTOR) then
+		buf = buffer.create((nodeCount + nodeCount // 2) * NODE_SIZE)
+		tree.buffer = buf
+	end
+	return buf
+end
+
 function LinearBVH.build(
 	tree: Types.Tree,
 	members: { [number]: any },
@@ -209,7 +243,10 @@ function LinearBVH.build(
 		memberIds[count] = id
 	end
 
+	prepareScratch(tree, count)
+
 	if count == 0 then
+		prepareBuffer(tree, 0)
 		tree.count = 0
 		tree.cost = 0
 		return
@@ -219,7 +256,6 @@ function LinearBVH.build(
 	local sceneMin, sceneMax = min - padding, max + padding
 	local scaleX, scaleY, scaleZ = getMortonScale(sceneMin, sceneMax)
 
-	ensureScratch(count)
 	for i = 1, count do
 		local id = memberIds[i]
 		local offset = (i - 1) * 4
@@ -229,18 +265,16 @@ function LinearBVH.build(
 	radixSort(count)
 
 	local nodeCount = 2 * count - 1
-	local buf = tree.buffer
-	if buffer.len(buf) < nodeCount * NODE_SIZE then
-		buf = buffer.create((nodeCount + nodeCount // 2) * NODE_SIZE)
-		tree.buffer = buf
-	end
-
-	buildBuffer = buf
+	buildBuffer = prepareBuffer(tree, nodeCount)
 	buildBoundsMin = boundsMin
 	buildBoundsMax = boundsMax
 	buildCost = 0
 
 	buildFlatTree(0, count - 1, 0)
+
+	buildBuffer = EMPTY_BUFFER
+	buildBoundsMin = EMPTY_BOUNDS
+	buildBoundsMax = EMPTY_BOUNDS
 
 	tree.count = nodeCount
 	tree.cost = buildCost
@@ -299,11 +333,10 @@ function LinearBVH.refit(tree: Types.Tree, boundsMin: { [number]: Vector3 }, bou
 	return true
 end
 
-function LinearBVH.queryPoint(tree: Types.Tree, point: Vector3, hits: { number }): number
+function LinearBVH.queryPoint(tree: Types.Tree, point: Vector3, hits: { number }, hitCount: number): number
 	local buf = tree.buffer
 	local endOffset = tree.count * NODE_SIZE
 	local px, py, pz = point.X, point.Y, point.Z
-	local hitCount = 0
 
 	local offset = 0
 	while offset < endOffset do
@@ -354,32 +387,6 @@ function LinearBVH.anyLeafContains(tree: Types.Tree, point: Vector3): boolean
 	end
 
 	return false
-end
-
-function LinearBVH.nextLeaf(buf: buffer, nodeCount: number, point: Vector3, offset: number): (number, number)
-	local endOffset = nodeCount * NODE_SIZE
-	local px, py, pz = point.X, point.Y, point.Z
-
-	while offset < endOffset do
-		if
-			px >= readf32(buf, offset)
-			and px <= readf32(buf, offset + 12)
-			and py >= readf32(buf, offset + 4)
-			and py <= readf32(buf, offset + 16)
-			and pz >= readf32(buf, offset + 8)
-			and pz <= readf32(buf, offset + 20)
-		then
-			local id = readu32(buf, offset + ID_OFFSET)
-			offset += NODE_SIZE
-			if id ~= 0 then
-				return offset, id
-			end
-		else
-			offset = readu32(buf, offset + SKIP_OFFSET)
-		end
-	end
-
-	return endOffset, 0
 end
 
 return LinearBVH

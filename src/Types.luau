@@ -111,6 +111,7 @@ export type InternalGroup<T = any> = Group<T> & {
 	isManaged: boolean?,
 	autoClean: boolean,
 	onDestroyCallbacks: { () -> () }?,
+	destroyed: boolean?,
 }
 
 export type GroupClass = {
@@ -156,11 +157,11 @@ export type InternalZone = Zone & {
 	id: number,
 	slot: number,
 	reference: (Attachment | BasePart | Bone)?,
-	dynamic: boolean,
 	metadata: any?,
 	autoSync: boolean,
 	syncConnections: { RBXScriptConnection }?,
 	onDestroyCallbacks: { () -> () }?,
+	destroyed: boolean?,
 }
 
 export type Zones = {
@@ -191,6 +192,7 @@ export type InternalZones = Zones & {
 	zones: { [any]: boolean },
 	observers: { [any]: boolean },
 	onDestroyCallbacks: { () -> () }?,
+	destroyed: boolean?,
 	onDestroyObserverCleanups: { [any]: () -> () },
 	onDestroyZoneCleanups: { [any]: () -> () },
 	add: (self: InternalZones, zone: Zone) -> (),
@@ -298,6 +300,7 @@ export type ObserverClass = {
 export type InternalObserver<T = any> = Observer<T> & {
 	id: number,
 	onDestroyCallbacks: { () -> () }?,
+	destroyed: boolean?,
 }
 
 export type QuickZone = {

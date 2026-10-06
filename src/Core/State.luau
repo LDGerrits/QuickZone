@@ -1,6 +1,8 @@
 --!strict
 
 local Types = require(script.Parent.Parent.Types)
+local LinearBVH = require(script.Parent.Parent.Utils.LinearBVH)
+local ZoneChanges = require(script.Parent.ZoneChanges)
 
 local State = {
 	nextZoneId = 1,
@@ -11,19 +13,14 @@ local State = {
 	nextObserverId = 1,
 	nextGroupId = 1,
 
-	staticCFrames = {} :: { [number]: CFrame },
-	staticHalfSizes = {} :: { [number]: Vector3 },
-	staticTypes = {} :: { [number]: number },
-	staticMeshes = {} :: { [number]: BasePart },
+	staticSlots = {} :: { [number]: true },
+	dynamicSlots = {} :: { [number]: true },
 
-	dynamicCFrames = {} :: { [number]: CFrame },
-	dynamicHalfSizes = {} :: { [number]: Vector3 },
-	dynamicTypes = {} :: { [number]: number },
-	dynamicMeshes = {} :: { [number]: BasePart },
-
-	shapeTypes = {} :: { [number]: number },
+	shapeCFrames = {} :: { [number]: CFrame },
 	shapeHalfSizes = {} :: { [number]: Vector3 },
+	shapeTypes = {} :: { [number]: number },
 	shapeParts = {} :: { [number]: BasePart },
+
 	shapePositions = {} :: { [number]: Vector3 },
 	shapeRights = {} :: { [number]: Vector3 },
 	shapeUps = {} :: { [number]: Vector3 },
@@ -33,27 +30,11 @@ local State = {
 	shapeAxisAligned = {} :: { [number]: boolean },
 	treeExact = {} :: { [number]: boolean },
 
-	staticChanges = {
-		boxesMin = {},
-		boxesMax = {},
-		boxCenters = {},
-		boxCount = 0,
-		all = false,
-		boxLimit = 0,
-		history = {},
-	} :: Types.ZoneChanges,
-	dynamicChanges = {
-		boxesMin = {},
-		boxesMax = {},
-		boxCenters = {},
-		boxCount = 0,
-		all = false,
-		boxLimit = 0,
-		history = {},
-	} :: Types.ZoneChanges,
+	staticChanges = ZoneChanges.new(),
+	dynamicChanges = ZoneChanges.new(),
 
-	staticTree = { buffer = buffer.create(0), count = 0, cost = 0, refitSkips = 0, membersChanged = false } :: Types.Tree,
-	dynamicTree = { buffer = buffer.create(0), count = 0, cost = 0, refitSkips = 0, membersChanged = false } :: Types.Tree,
+	staticTree = LinearBVH.new(),
+	dynamicTree = LinearBVH.new(),
 	pendingStaticRebuild = false,
 	pendingDynamicRebuild = false,
 	staticVersion = 0,
@@ -89,6 +70,7 @@ local State = {
 	autoSyncZones = {} :: { [number]: Types.InternalZone },
 	zoneAttachedObservers = {} :: { [number]: { number } },
 	zoneSoleObserver = {} :: { [number]: number },
+	zoneOccupants = {} :: { [number]: { [number]: number } },
 	zoneIdToZoneObj = {} :: { [number]: Types.InternalZone },
 	zoneSlotToZoneObj = {} :: { [number]: Types.InternalZone },
 	observerIdToObserverObj = {} :: { [number]: Types.InternalObserver },

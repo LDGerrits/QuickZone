@@ -12,10 +12,8 @@ local Config = require(script.Config)
 local Scheduler = require(script.Core.Scheduler)
 local State = require(script.Core.State)
 local ZoneShapes = require(script.Core.ZoneShapes)
-local LinearBVH = require(script.Utils.LinearBVH)
 
-local queryPoint = LinearBVH.queryPoint
-local nextLeaf = LinearBVH.nextLeaf
+local leavesAtPoint = ZoneShapes.leavesAtPoint
 local leafContainsPoint = ZoneShapes.leafContainsPoint
 local containsPoint = ZoneShapes.containsPoint
 
@@ -29,15 +27,12 @@ local entityToGroups = State.entityToGroups
 local entityToReference = State.entityToReference
 local referenceToEntity = State.referenceToEntity
 
-local staticCFrames = State.staticCFrames
-local staticHalfSizes = State.staticHalfSizes
-local dynamicCFrames = State.dynamicCFrames
-local dynamicHalfSizes = State.dynamicHalfSizes
-local dynamicTree = State.dynamicTree
-local staticTree = State.staticTree
+local shapeCFrames = State.shapeCFrames
+local shapeHalfSizes = State.shapeHalfSizes
+local dynamicSlots = State.dynamicSlots
 
 local queryHits = {} :: { number }
-local queryTrees = { dynamicTree, staticTree }
+local spareCandidates = {} :: { { Types.InternalZone } }
 
 local debugConnection: RBXScriptConnection?
 local debugFolder: Folder?
@@ -383,16 +378,14 @@ function QuickZone:getZonesAtPoint(position: Vector3): { Zone }
 	local results = {}
 	local count = 0
 
-	for _, tree in queryTrees do
-		local hitCount = queryPoint(tree, position, queryHits)
-		for i = 1, hitCount do
-			local slot = queryHits[i]
-			if leafContainsPoint(slot, position) then
-				local zone = zoneSlotToZoneObj[slot]
-				if zone then
-					count += 1
-					results[count] = zone
-				end
+	local hitCount = leavesAtPoint(position, queryHits)
+	for i = 1, hitCount do
+		local slot = queryHits[i]
+		if leafContainsPoint(slot, position) then
+			local zone = zoneSlotToZoneObj[slot]
+			if zone then
+				count += 1
+				results[count] = zone
 			end
 		end
 	end
@@ -602,50 +595,50 @@ end
 	Returns an iterator that returns every Zone intersecting the given point.
 	Ideal for zero-allocation ECS queries. Safe to `break` out of early.
 
+	:::info Changes while iterating
+	The zones whose bounds hold the point are found when the iterator is created. Each is checked against
+	the point when it is reached, so zones destroyed or moved away in between are skipped, and zones that
+	arrive in between are not yielded. Finishing the loop lets the next iterator reuse its memory, so prefer
+	that in hot paths.
+	:::
+
 	@method iterZonesAtPoint
 	@within QuickZone
 	@param point Vector3
 	@return () -> Zone?
 ]=]
 function QuickZone:iterZonesAtPoint(point: Vector3): () -> Types.Zone?
-	local dynamicBuffer = dynamicTree.buffer
-	local dynamicCount = dynamicTree.count or 0
+	local list = table.remove(spareCandidates) or {}
+	local count = 0
 
-	local staticBuffer = staticTree.buffer
-	local staticCount = staticTree.count or 0
+	local hitCount = leavesAtPoint(point, queryHits)
+	for i = 1, hitCount do
+		local zone = zoneSlotToZoneObj[queryHits[i]]
+		if zone then
+			count += 1
+			list[count] = zone
+		end
+	end
 
-	local offset = 0
-	local checkingDynamic = true
+	local candidates: { Types.InternalZone }? = list
+	local index = 0
 
 	return function(): Types.Zone?
-		if checkingDynamic then
-			while true do
-				local hitId
-				offset, hitId = nextLeaf(dynamicBuffer, dynamicCount, point, offset)
-				if hitId == 0 then
-					break
-				end
-
-				if containsPoint(hitId, point) then
-					return zoneSlotToZoneObj[hitId]
-				end
-			end
-
-			checkingDynamic = false
-			offset = 0
+		if not candidates then
+			return nil
 		end
 
-		while true do
-			local hitId
-			offset, hitId = nextLeaf(staticBuffer, staticCount, point, offset)
-			if hitId == 0 then
-				break
-			end
-
-			if containsPoint(hitId, point) then
-				return zoneSlotToZoneObj[hitId]
+		while index < count do
+			index += 1
+			local zone = candidates[index]
+			if not zone.destroyed and containsPoint(zone.slot, point) then
+				return zone
 			end
 		end
+
+		table.clear(candidates)
+		table.insert(spareCandidates, candidates)
+		candidates = nil
 
 		return nil
 	end
@@ -724,39 +717,20 @@ function QuickZone:visualize(enabled: boolean): QuickZone
 			return
 		end
 
-		for id, cframe in staticCFrames do
-			local visual = getOrCreateVisual(id)
+		for slot, cframe in shapeCFrames do
+			local visual = getOrCreateVisual(slot)
 			local box = visual.adornment
-			local halfSize = staticHalfSizes[id]
+			local halfSize = shapeHalfSizes[slot]
 			local size = halfSize * 2
 
-			local observers = zoneAttachedObservers[id]
+			local observers = zoneAttachedObservers[slot]
 			local isActive = observers and next(observers) ~= nil
-			local color = isActive and Config.Debug.staticActive or Config.Debug.staticInactive
-
-			if visual.shape == 'Ball' then
-				box.Radius = math.max(halfSize.X, halfSize.Y, halfSize.Z)
-				box.CFrame = cframe
-			elseif visual.shape == 'Cylinder' then
-				box.Radius = math.max(halfSize.X, halfSize.Z)
-				box.Height = size.X
-				box.CFrame = cframe * CFrame.Angles(0, math.rad(90), 0)
+			local color
+			if dynamicSlots[slot] then
+				color = isActive and Config.Debug.dynamicActive or Config.Debug.dynamicInactive
 			else
-				box.Size = size
-				box.CFrame = cframe
+				color = isActive and Config.Debug.staticActive or Config.Debug.staticInactive
 			end
-			box.Color3 = color
-		end
-
-		for id, cframe in dynamicCFrames do
-			local visual = getOrCreateVisual(id)
-			local box = visual.adornment
-			local halfSize = dynamicHalfSizes[id]
-			local size = halfSize * 2
-
-			local observers = zoneAttachedObservers[id]
-			local isActive = observers and next(observers) ~= nil
-			local color = isActive and Config.Debug.dynamicActive or Config.Debug.dynamicInactive
 
 			if visual.shape == 'Ball' then
 				box.Radius = math.max(halfSize.X, halfSize.Y, halfSize.Z)
@@ -773,7 +747,7 @@ function QuickZone:visualize(enabled: boolean): QuickZone
 		end
 
 		for id, box in debugVisuals do
-			if not staticCFrames[id] and not dynamicCFrames[id] then
+			if not shapeCFrames[id] then
 				box.adornment:Destroy()
 				debugVisuals[id] = nil
 			end
