@@ -2489,6 +2489,49 @@ return function(Tiniest: Tiniest)
 			Expect(enters).is(2)
 		end)
 
+		Test("An entity whose groups another entity's callback changed is not entered in the same tick.", function()
+			local changes: { [string]: (any, any, any) -> () } = {
+				unsubscribe = function(observer, watched)
+					observer:unsubscribe(watched)
+				end,
+				remove = function(_, watched, entity)
+					watched:remove(entity)
+				end,
+			}
+
+			local x = 0
+			for name, change in changes do
+				x += 100
+				local position = Vector3.new(9000 + x, 0, 9850)
+				local entities = { { Position = position }, { Position = position } }
+				local zone = Zone.new({ cframe = CFrame.new(position), size = Vector3.one * 10 })
+				local watched = {
+					Group.new({ entities = { entities[1] }, autoClean = false }),
+					Group.new({ entities = { entities[2] }, autoClean = false }),
+				}
+				-- Keeps both entities tracked when they leave their watched group
+				local unwatched = Group.new({ entities = entities, autoClean = false })
+				local observer = Observer.new({ zones = { zone }, groups = watched, safety = false })
+				local enters = 0
+				observer:onEnter(function(entity)
+					enters += 1
+					local other = if entity == entities[1] then 2 else 1
+					change(observer, watched[other], entities[other])
+				end)
+				QuickZone:update(1)
+				QuickZone:update(1)
+
+				observer:destroy()
+				for _, group in watched do
+					group:destroy()
+				end
+				unwatched:destroy()
+				zone:destroy()
+
+				Expect(`{name}: {enters} enter(s)`).is(`{name}: 1 enter(s)`)
+			end
+		end)
+
 		Test('An unsafe exit callback that errors does not break other observers.', function()
 			local start, finish = Vector3.new(9000, 0, 10000), Vector3.new(9000, 0, 10100)
 			local entity = { Position = start }
@@ -2785,16 +2828,16 @@ return function(Tiniest: Tiniest)
 			Expect(fired).is(1)
 		end)
 
-		Test('Destroying a zone, observer or group a second time does nothing.', function()
+		Test('Destroying a zone, observer or group a second time errors.', function()
 			local zone = Zone.new({ cframe = CFrame.new(12000, 0, 12500), size = Vector3.one })
 			local observer = Observer.new({ zones = {}, groups = {} })
 			local group = Group.new()
 			for _, object in { zone, observer, group } :: { any } do
 				object:destroy()
-				local ok, err = pcall(function()
+				local ok = pcall(function()
 					object:destroy()
 				end)
-				Expect(if ok then true else err).is(true)
+				Expect(ok).is(false)
 			end
 		end)
 	end)
@@ -2830,6 +2873,26 @@ return function(Tiniest: Tiniest)
 			zone:destroy()
 		end)
 
+		Test('Leaves no update rate behind once its last entity is removed.', function()
+			-- A rate no other test uses
+			local rate = 37
+			local entity = { Position = place(8) }
+			local group = Group.new({ entities = { entity }, autoClean = false })
+			local observer = Observer.new({ groups = { group }, updateRate = rate, safety = false })
+			QuickZone:update(1)
+			local hadBucket = State.buckets[rate] ~= nil
+
+			group:remove(entity)
+			QuickZone:update(1)
+
+			Expect(hadBucket).is(true)
+			Expect(State.buckets[rate]).is(nil)
+			Expect(table.find(State.bucketList, rate)).is(nil)
+
+			observer:destroy()
+			group:destroy()
+		end)
+
 		Test('Leaves nothing behind when the observer, group or entity goes away.', function()
 			local zones = {}
 			local teardowns = {
@@ -2846,7 +2909,7 @@ return function(Tiniest: Tiniest)
 					observer:setEnabled(false)
 				end,
 			}
-			local cleanups = {}
+			local cleanups: { any } = {}
 			for i, teardown in teardowns do
 				local position = place(i + 1)
 				local entity = { Position = position }
@@ -2867,7 +2930,9 @@ return function(Tiniest: Tiniest)
 			end
 
 			for _, object in cleanups do
-				object:destroy()
+				if not object.destroyed then
+					object:destroy()
+				end
 			end
 			for _, zone in zones do
 				zone:destroy()
@@ -2887,7 +2952,7 @@ return function(Tiniest: Tiniest)
 			Expect(observer:getZoneOfEntity(entity)).is(second)
 
 			Expect(State.zoneOccupants[first:getId()]).is(nil)
-			Expect(State.zoneOccupants[second:getId()][observer:getId()]).is(1)
+			Expect(State.zoneOccupants[second:getId()]).is(1)
 
 			observer:destroy()
 			Expect(State.zoneOccupants[second:getId()]).is(nil)

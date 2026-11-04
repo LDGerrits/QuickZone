@@ -145,15 +145,6 @@ local function processProfileChange(entity: Types.Entity)
 			end
 
 			oldBucket[maxEntities] = nil
-
-			-- If the bucket is now empty, remove it and update the bucket list
-			if #oldBucket == 0 then
-				buckets[currentRate] = nil
-				local listIdx = table.find(bucketList, currentRate)
-				if listIdx then
-					table.remove(bucketList, listIdx)
-				end
-			end
 		end
 
 		-- Add to new bucket
@@ -298,6 +289,17 @@ local function runTick(dt: number)
 		dirtyTopology[entity] = nil
 		if entityData[entity] then
 			processTopologyChange(entity)
+		end
+	end
+
+	-- Drop buckets left empty by entities that changed rate or were removed. Only done here, as removals
+	-- from callbacks can't shrink the list while a tick goes through it
+	for i = #bucketList, 1, -1 do
+		local rate = bucketList[i]
+		if #buckets[rate] == 0 then
+			buckets[rate] = nil
+			bucketLastProcessedIndex[rate] = nil
+			table.remove(bucketList, i)
 		end
 	end
 
@@ -464,26 +466,28 @@ local function runTick(dt: number)
 						continue
 					end
 
+					-- Already in this zone, so nothing to enter
+					local currentZoneId = current[observerId]
+					if currentZoneId == zoneIdx then
+						continue
+					end
+
 					-- An earlier callback may have removed the entity or destroyed the zone
 					local zone = zoneIdToZoneObj[zoneIdx]
 					if entityData[entity] ~= data or not zone then
 						continue
 					end
 
-					-- Or changed the observer, so the entity is checked again next tick
+					-- Or changed the observer, so the entity is checked again next tick. Changes to its groups
+					-- leave its profile dirty, and a clean profile means the observer still watches one of them
 					local attached = zoneAttachedObservers[zone.slot]
 					if
 						observerEnabled[observerId] == false
 						or not attached
 						or not table.find(attached, observerId)
-						or not isSubscribed(entity, observerId)
+						or (dirtyProfiles[entity] and not isSubscribed(entity, observerId))
 					then
 						data.logicVersion = -1
-						continue
-					end
-
-					local currentZoneId = current[observerId]
-					if currentZoneId == zoneIdx then
 						continue
 					end
 
@@ -606,15 +610,6 @@ function Scheduler.rebuildTrees()
 
 	if ZoneChanges.commit(staticChanges, State.staticVersion + 1, (staticTree.count + 1) // 2) then
 		State.staticVersion += 1
-	end
-
-	-- Released slots are safe to reuse
-	local released = State.releasedZoneSlots
-	local releasedCount = #released
-	if releasedCount > 0 then
-		local free = State.freeZoneSlots
-		table.move(released, 1, releasedCount, #free + 1, free)
-		table.clear(released)
 	end
 end
 
