@@ -10,6 +10,7 @@ local TiniestFolder = TestFolder.Tiniest
 local Util = require(TestFolder.Util)
 
 local QuickZone = require(ReplicatedStorage.QuickZone)
+local Destroyed = require(ReplicatedStorage.QuickZone.Utils.Destroyed)
 local State = require(ReplicatedStorage.QuickZone.Core.State)
 local Zone = QuickZone.Zone
 local Group = QuickZone.Group
@@ -1205,53 +1206,44 @@ return function(Tiniest: Tiniest)
 	end)
 
 	Describe('Observer:setUpdateRate', function()
-		Test('A zero rate suspends the observer from ticks, and a non-zero rate resumes it.', function()
-			local enters = 0
-			local part = CreatePart()
-			local zone = Zone.new({ cframe = CFrame.identity, size = Vector3.one * 10 })
-			local group = Group.new({ entities = { part } })
-			local observer = Observer.new({ zones = { zone }, groups = { group }, updateRate = 0, safety = false })
+		Test('A higher rate checks more of its entities each tick.', function()
+			local position = Vector3.new(8000, 0, 8000)
+			local entities = {}
+			for i = 1, 10 do
+				entities[i] = { Position = position }
+			end
+			local zone = Zone.new({ cframe = CFrame.new(position), size = Vector3.one * 10 })
+			local group = Group.new({ entities = entities, autoClean = false })
+			local observer = Observer.new({ zones = { zone }, groups = { group }, updateRate = 1.5, safety = false })
+			QuickZone:setFrameBudget(1000)
 
-			observer:onEnter(function()
-				enters += 1
-			end)
-			QuickZone:update(1 / 10)
+			-- 1.5 checks a second over a sixtieth of a second covers one of the ten. Rates no other test uses, so
+			-- no other entity shares their bucket
+			QuickZone:update(1 / 60)
+			local slow = #observer:getEntitiesInside()
+			Expect(observer:setUpdateRate(777)).is(observer)
+			QuickZone:update(1 / 60)
+			local fast = #observer:getEntitiesInside()
+			QuickZone:setFrameBudget(1)
 
-			Expect(enters).is(0)
-			Expect(observer:setUpdateRate(30)).is(observer)
-
-			QuickZone:update(1 / 10)
-
-			Expect(enters).is(1)
+			Expect(slow).is(1)
+			Expect(observer:getUpdateRate()).is(777)
+			Expect(fast).is(10)
 
 			observer:destroy()
 			group:destroy()
 			zone:destroy()
-			part:Destroy()
 		end)
 
-		Test('Resuming re-evaluates entities that stood still in a zone created while suspended.', function()
-			local position = Vector3.new(8000, 0, 8000)
-			local entity = { Position = position }
-			local group = Group.new({ entities = { entity }, autoClean = false })
-			local observer = Observer.new({ zones = {}, groups = { group }, safety = false })
-			QuickZone:update(1)
+		Test('A rate of 0 or below is refused, and the rate stays.', function()
+			local observer = Observer.new({ zones = {}, groups = {}, updateRate = 20 })
 
-			observer:setUpdateRate(0)
-			QuickZone:update(1)
-			local zone = Zone.new({ cframe = CFrame.new(position), size = Vector3.one * 10 })
-			observer:attach(zone)
-			QuickZone:update(1)
-			QuickZone:update(1)
-
-			observer:setUpdateRate(30)
-			QuickZone:update(1)
-
-			Expect(observer:getZoneOfEntity(entity)).is(zone)
+			Expect(pcall(observer.setUpdateRate, observer, 0)).is(false)
+			Expect(pcall(observer.setUpdateRate, observer, -5)).is(false)
+			Expect(pcall(Observer.new, { zones = {}, groups = {}, updateRate = 0 })).is(false)
+			Expect(observer:getUpdateRate()).is(20)
 
 			observer:destroy()
-			group:destroy()
-			zone:destroy()
 		end)
 	end)
 
@@ -2517,6 +2509,69 @@ return function(Tiniest: Tiniest)
 			end
 		end)
 
+		Test('Later callbacks never see an entity enter after an earlier callback made it leave.', function()
+			local results = {}
+			for _, safety in { false, true } do
+				local position = Vector3.new(9000, 0, if safety then 10350 else 10300)
+				local entity = { Position = position }
+				local group = Group.new({ entities = { entity }, autoClean = false })
+				local zone = Zone.new({ cframe = CFrame.new(position), size = Vector3.one * 10 })
+				local observer = Observer.new({ zones = { zone }, groups = { group }, safety = safety })
+				observer:onEnter(function()
+					zone:destroy()
+				end)
+				local inside = 0
+				observer:observe(function()
+					inside += 1
+					return function()
+						inside -= 1
+					end
+				end)
+				QuickZone:update(1)
+				table.insert(results, `safety {safety}: {inside} inside`)
+
+				observer:destroy()
+				group:destroy()
+			end
+
+			Expect(table.concat(results, ', ')).is('safety false: 0 inside, safety true: 0 inside')
+		end)
+
+		Test(
+			'An entity standing still enters an observer that a callback subscribed to its group earlier in the tick.',
+			function()
+				local position = Vector3.new(9000, 0, 10400)
+				local entities = { { Position = position }, { Position = position + Vector3.xAxis } }
+				local groups = {
+					Group.new({ entities = { entities[1] }, autoClean = false }),
+					Group.new({ entities = { entities[2] }, autoClean = false }),
+				}
+				local zone = Zone.new({ cframe = CFrame.new(position), size = Vector3.one * 10 })
+				local first = Observer.new({ zones = { zone }, groups = groups, safety = false })
+				local second = Observer.new({ zones = { zone }, safety = false })
+
+				local other
+				first:onEnter(function(entity)
+					if not other then
+						other = if entity == entities[1] then 2 else 1
+						second:subscribe(groups[other])
+					end
+				end)
+				QuickZone:update(1)
+				QuickZone:update(1)
+				local zoneOfOther = second:getZoneOfEntity(entities[other])
+
+				first:destroy()
+				second:destroy()
+				for _, group in groups do
+					group:destroy()
+				end
+				zone:destroy()
+
+				Expect(zoneOfOther).is(zone)
+			end
+		)
+
 		Test('An unsafe exit callback that errors does not break other observers.', function()
 			local start, finish = Vector3.new(9000, 0, 10000), Vector3.new(9000, 0, 10100)
 			local entity = { Position = start }
@@ -2528,7 +2583,9 @@ return function(Tiniest: Tiniest)
 			QuickZone:update(1)
 			Expect(failing:getZoneOfEntity(entity)).is(zoneA)
 
+			local exitRan = false
 			failing:onExit(function()
+				exitRan = true
 				error('exit failed')
 			end)
 			entity.Position = finish
@@ -2546,6 +2603,7 @@ return function(Tiniest: Tiniest)
 			zoneA:destroy()
 			zoneB:destroy()
 
+			Expect(exitRan).is(true)
 			Expect(entered).is(zoneB)
 			Expect(left).is(nil)
 		end)
@@ -2585,7 +2643,9 @@ return function(Tiniest: Tiniest)
 			QuickZone:update(1)
 			Expect(observer:getZoneOfEntity(entity)).is(zone)
 
+			local exitRan = false
 			observer:onExit(function()
+				exitRan = true
 				error('exit failed')
 			end)
 			local id = zone:getId()
@@ -2600,6 +2660,7 @@ return function(Tiniest: Tiniest)
 			observer:destroy()
 			group:destroy()
 
+			Expect(exitRan).is(true)
 			Expect(alive).is(false)
 			Expect(found).is(false)
 		end)
@@ -2913,7 +2974,7 @@ return function(Tiniest: Tiniest)
 			end
 
 			for _, object in cleanups do
-				if not object.destroyed then
+				if not Destroyed.isDestroyed(object) then
 					object:destroy()
 				end
 			end
@@ -2982,6 +3043,40 @@ return function(Tiniest: Tiniest)
 				group:destroy()
 			end
 			zone:destroy()
+		end)
+
+		Test('Destroying an observer from an exit callback still exits every other entity.', function()
+			local results = {}
+			for index, name in { 'disable', 'unsubscribe', 'destroy' } do
+				local position = Vector3.new(12000, 0, 12700 + index * 50)
+				local zone = Zone.new({ cframe = CFrame.new(position), size = Vector3.one * 40 })
+				local entities = {}
+				for i = 1, 6 do
+					entities[i] = { Position = position + Vector3.new(i, 0, 0) }
+				end
+				local group = Group.new({ entities = entities, autoClean = false })
+				local observer = Observer.new({ zones = { zone }, groups = { group }, safety = false })
+				QuickZone:update(1)
+
+				local exits = 0
+				observer:onExit(function()
+					exits += 1
+					observer:destroy()
+				end)
+				if name == 'disable' then
+					observer:setEnabled(false)
+				elseif name == 'unsubscribe' then
+					observer:unsubscribe(group)
+				else
+					observer:destroy()
+				end
+				table.insert(results, `{name}: {exits} exits`)
+
+				group:destroy()
+				zone:destroy()
+			end
+
+			Expect(table.concat(results, ', ')).is('disable: 6 exits, unsubscribe: 6 exits, destroy: 6 exits')
 		end)
 	end)
 

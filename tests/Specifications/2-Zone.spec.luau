@@ -13,7 +13,7 @@ local QuickZone = require(ReplicatedStorage.QuickZone)
 local State = require(ReplicatedStorage.QuickZone.Core.State)
 local Zone = QuickZone.Zone
 
-local SHAPE_TYPES = { 'Block', 'Ball', 'Cylinder', 'Wedge', 'CornerWedge' }
+local SHAPE_TYPES = Util.SHAPES
 
 type Tiniest = typeof(require(TiniestFolder.tiniest_for_roblox).configure({}))
 
@@ -552,6 +552,48 @@ return function(Tiniest: Tiniest)
 			part:Destroy()
 		end)
 
+		Test('A part whose zone was destroyed gets a new one when a tag claims it again.', function()
+			Util.withCleanup(function(track)
+				local tag = 'QZ_FROM_TAG_RECLAIM'
+				local model = track(Instance.new('Model'))
+				local part = track(CreatePart())
+
+				part.Parent = model
+				model.Parent = workspace
+				CollectionService:AddTag(part, tag)
+				CollectionService:AddTag(model, tag)
+				local zones = track(Zone.fromTag(tag))
+				zones:getZones()[1]:destroy()
+				local afterDestroy = #zones:getZones()
+
+				CollectionService:RemoveTag(part, tag)
+				task.wait()
+				CollectionService:AddTag(part, tag)
+				task.wait()
+
+				Expect(afterDestroy).is(0)
+				Expect(#zones:getZones()).is(1)
+			end)
+		end)
+
+		Test('A part whose zone was destroyed stays without one when it moves.', function()
+			Util.withCleanup(function(track)
+				local tag = 'QZ_FROM_TAG_DESTROYED_MOVES'
+				local folder = track(Instance.new('Folder'))
+				local part = track(CreatePart())
+
+				folder.Parent = workspace
+				CollectionService:AddTag(part, tag)
+				local zones = track(Zone.fromTag(tag))
+				zones:getZones()[1]:destroy()
+
+				part.Parent = folder
+				task.wait()
+
+				Expect(#zones:getZones()).is(0)
+			end)
+		end)
+
 		Test('Tagged container outside workspace drops zones, re-parenting restores them.', function()
 			local tag = 'QZ_FROM_TAG_ANCESTRY'
 			local model = Instance.new('Model')
@@ -743,6 +785,35 @@ return function(Tiniest: Tiniest)
 			zone:destroy()
 			partA:Destroy()
 			partB:Destroy()
+		end)
+
+		Test('Mesh zones that fell back to Block are Mesh again once the reference is a part.', function()
+			local part: MeshPart = Create({
+				className = 'MeshPart',
+				properties = { CFrame = CFrame.new(500, 0, 0), Size = Vector3.one * 10 },
+			})
+			local attachment: Attachment = Create({ className = 'Attachment' })
+			local zone = Zone.fromPart(part)
+			local orphaned: Types.Zone
+
+			CaptureWarnings(function()
+				zone:setReference(attachment)
+				orphaned = Zone.new({ cframe = part.CFrame, size = part.Size, shape = 'Mesh' })
+			end)
+
+			Expect(zone:getShape()).is('Block')
+			Expect(orphaned:getShape()).is('Block')
+
+			zone:setReference(part)
+			orphaned:setReference(part)
+
+			Expect(zone:getShape()).is('Mesh')
+			Expect(orphaned:getShape()).is('Mesh')
+
+			zone:destroy()
+			orphaned:destroy()
+			part:Destroy()
+			attachment:Destroy()
 		end)
 
 		Test('Rewires autoSync to the new reference, disconnecting from the old one.', function()
@@ -1213,11 +1284,13 @@ return function(Tiniest: Tiniest)
 			QuickZone:rebuild()
 
 			part.Size = Vector3.one * 40
+			local slot = (zone :: any).slot
 			zone:destroy()
 			QuickZone:rebuild()
 			local reused = Zone.new({ cframe = CFrame.new(12000, 0, 13100), size = Vector3.one * 2 })
 			task.wait()
 
+			Expect((reused :: any).slot).is(slot)
 			Expect(reused:getSize()).is(Vector3.one * 2)
 
 			reused:destroy()

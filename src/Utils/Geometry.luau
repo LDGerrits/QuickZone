@@ -41,6 +41,10 @@ function Geometry.unionBounds(minA: Vector3, maxA: Vector3, minB: Vector3, maxB:
 	return vector.min(minA, minB), vector.max(maxA, maxB)
 end
 
+local function reach(direction: number, half: number): number
+	return if direction == 0 then 0 else math.abs(direction) * half
+end
+
 function Geometry.getBounds(
 	position: Vector3,
 	right: Vector3,
@@ -51,6 +55,12 @@ function Geometry.getBounds(
 	local x = math.abs(right.X) * halfSize.X + math.abs(up.X) * halfSize.Y + math.abs(back.X) * halfSize.Z
 	local y = math.abs(right.Y) * halfSize.X + math.abs(up.Y) * halfSize.Y + math.abs(back.Y) * halfSize.Z
 	local z = math.abs(right.Z) * halfSize.X + math.abs(up.Z) * halfSize.Y + math.abs(back.Z) * halfSize.Z
+
+	if x ~= x or y ~= y or z ~= z then
+		x = reach(right.X, halfSize.X) + reach(up.X, halfSize.Y) + reach(back.X, halfSize.Z)
+		y = reach(right.Y, halfSize.X) + reach(up.Y, halfSize.Y) + reach(back.Y, halfSize.Z)
+		z = reach(right.Z, halfSize.X) + reach(up.Z, halfSize.Y) + reach(back.Z, halfSize.Z)
+	end
 
 	local extent = Vector3.new(x, y, z)
 	return position - extent, position + extent
@@ -94,18 +104,10 @@ function Geometry.isPointInShape(
 		local localPoint = vector.abs(toObjectSpace(point, position, right, up, back))
 		return vector.min(localPoint, halfSize) == localPoint
 	elseif shapeType == CYLINDER_SHAPE_VALUE then
-		local halfHeight = halfSize.X
-		local start = position - right * halfHeight
-		local toPoint = point - start
-		local axis = right
-		local projection = vector.dot(toPoint, axis)
-		if projection >= 0 and projection <= halfHeight * 2 :: number then
-			local closestPointOnAxis = start :: Vector3 + axis :: Vector3 * projection
-			local distanceSq = vector.dot(point - closestPointOnAxis, point - closestPointOnAxis)
-			local radiusSq = halfSize.Y * halfSize.Y
-			return distanceSq <= radiusSq
-		end
-		return false
+		local localPoint = toObjectSpace(point, position, right, up, back)
+		local radius = halfSize.Y
+		return math.abs(localPoint.X) <= halfSize.X
+			and localPoint.Y * localPoint.Y + localPoint.Z * localPoint.Z <= radius * radius
 	elseif shapeType == BALL_SHAPE_VALUE then
 		local radiusSq = halfSize.X * halfSize.X
 		return vector.dot(position - point, position - point) <= radiusSq
@@ -134,7 +136,10 @@ function Geometry.isPointInShape(
 		if not part then
 			return false
 		end
-		local offset = part:GetClosestPointOnSurface(point) - point
+		local scale = part.ExtentsSize / (halfSize * 2)
+		local partCFrame = part.CFrame
+		local query = partCFrame:PointToWorldSpace(toObjectSpace(point, position, right, up, back) * scale)
+		local offset = partCFrame:VectorToObjectSpace(part:GetClosestPointOnSurface(query) - query) / scale
 		return vector.dot(offset, offset) <= MESH_TOLERANCE_SQ
 	end
 

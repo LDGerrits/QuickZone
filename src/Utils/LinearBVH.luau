@@ -36,7 +36,7 @@ local SHRINK_FACTOR = 4
 local LinearBVH = {}
 
 function LinearBVH.new(): Types.Tree
-	return { buffer = buffer.create(0), count = 0, cost = 0, refitSkips = 0, membersChanged = false }
+	return { buffer = buffer.create(0), count = 0, cost = 0, refitSkips = 0, pending = false, membersChanged = false }
 end
 
 local EMPTY_BUFFER = buffer.create(0)
@@ -58,7 +58,8 @@ local buildBuffer = EMPTY_BUFFER
 local buildCost = 0
 
 local function halfArea(dx: number, dy: number, dz: number): number
-	return dx * dy + dy * dz + dz * dx
+	local area = dx * dy + dy * dz + dz * dx
+	return if area < math.huge then area else 0
 end
 
 local function prepareScratch(tree: Types.Tree, count: number)
@@ -236,8 +237,11 @@ function LinearBVH.build(
 	local count = 0
 
 	for id in members do
-		min = vector.min(min, boundsMin[id])
-		max = vector.max(max, boundsMax[id])
+		local position = positions[id]
+		if position - position == Vector3.zero then
+			min = vector.min(min, position)
+			max = vector.max(max, position)
+		end
 
 		count += 1
 		memberIds[count] = id
@@ -250,6 +254,10 @@ function LinearBVH.build(
 		tree.count = 0
 		tree.cost = 0
 		return
+	end
+
+	if min.X > max.X then
+		min, max = Vector3.zero, Vector3.zero
 	end
 
 	local padding = vector.max(vector.one, (max - min) * 0.01)

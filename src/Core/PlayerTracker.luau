@@ -7,8 +7,24 @@ local State = require(script.Parent.State)
 
 local activeTrackers = {} :: { [Player]: () -> () }
 local playerSubscriptions = {} :: { [Player]: { [number]: Types.InternalGroup } }
+-- Parent is still Players while PlayerRemoving runs
+local leaving = (setmetatable({}, { __mode = 'k' }) :: any) :: { [Player]: true }
 
 local PlayerTracker = {}
+
+local function isInAnyGroup(player: Player): boolean
+	local subscriptions = playerSubscriptions[player]
+	if subscriptions then
+		for groupId in subscriptions do
+			if State.groups[groupId] then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+local stopTracking: (player: Player) -> ()
 
 local function trackPlayer(player: Player)
 	if activeTrackers[player] then
@@ -16,6 +32,7 @@ local function trackPlayer(player: Player)
 	end
 
 	local charConn: RBXScriptConnection?
+	local charAncestryConn: RBXScriptConnection?
 	local hrpConn: RBXScriptConnection?
 	local currentCharacter: Model?
 	local currentHrp: BasePart?
@@ -30,23 +47,27 @@ local function trackPlayer(player: Player)
 			hrpConn = nil
 		end
 
-		if currentHrp then
+		local hrp = currentHrp
+		if hrp then
+			currentHrp = nil
+			if State.referenceToEntity[player] == hrp then
+				State.referenceToEntity[player] = nil
+			end
+
 			local subscriptions = playerSubscriptions[player]
 			if subscriptions then
-				for groupId, group in subscriptions do
+				for groupId, group in table.clone(subscriptions) do
 					if State.groups[groupId] then
-						group:_remove(currentHrp)
+						group:_removeEntity(hrp)
 					else
 						subscriptions[groupId] = nil
 					end
 				end
 			end
 
-			State.entityToReference[currentHrp] = nil
-			if State.referenceToEntity[player] == currentHrp then
-				State.referenceToEntity[player] = nil
+			if currentHrp ~= hrp then
+				State.entityToReference[hrp] = nil
 			end
-			currentHrp = nil
 		end
 	end
 
@@ -55,6 +76,10 @@ local function trackPlayer(player: Player)
 		if charConn then
 			charConn:Disconnect()
 			charConn = nil
+		end
+		if charAncestryConn then
+			charAncestryConn:Disconnect()
+			charAncestryConn = nil
 		end
 		currentCharacter = nil
 	end
@@ -73,34 +98,48 @@ local function trackPlayer(player: Player)
 			State.entityToReference[hrp] = player
 			State.referenceToEntity[player] = hrp
 
+			hrpConn = hrp.AncestryChanged:Connect(function()
+				if not hrp:IsDescendantOf(game) then
+					clearHrp(hrp)
+					if currentCharacter and currentCharacter:IsDescendantOf(game) then
+						checkHrp(currentCharacter)
+					end
+				end
+			end)
+
 			local subscriptions = playerSubscriptions[player]
 			if subscriptions then
-				for groupId, group in subscriptions do
-					if State.groups[groupId] then
-						group:_add(hrp)
+				for groupId, group in table.clone(subscriptions) do
+					if currentHrp ~= hrp then
+						break
+					elseif State.groups[groupId] then
+						group:_addEntity(hrp)
 					else
 						subscriptions[groupId] = nil
 					end
 				end
 			end
-
-			-- Listen for the HRP streaming out or getting destroyed
-			hrpConn = hrp.AncestryChanged:Connect(function(_, parent)
-				if not parent then
-					clearHrp(hrp)
-				end
-			end)
 		end
 	end
 
 	local function onCharacterAdded(character: Model)
+		if not isInAnyGroup(player) then
+			stopTracking(player)
+			return
+		end
+
 		clearCharacter()
 		currentCharacter = character
 		checkHrp(character)
 
-		-- Listen for the HRP streaming in dynamically
 		charConn = character.ChildAdded:Connect(function(child)
 			if child.Name == 'HumanoidRootPart' then
+				checkHrp(character)
+			end
+		end)
+
+		charAncestryConn = character.AncestryChanged:Connect(function()
+			if character:IsDescendantOf(game) then
 				checkHrp(character)
 			end
 		end)
@@ -125,6 +164,10 @@ local function trackPlayer(player: Player)
 end
 
 function PlayerTracker.subscribe(player: Player, group: Types.InternalGroup)
+	if player.Parent ~= Players or leaving[player] then
+		return
+	end
+
 	if not playerSubscriptions[player] then
 		playerSubscriptions[player] = {}
 	end
@@ -134,7 +177,7 @@ function PlayerTracker.subscribe(player: Player, group: Types.InternalGroup)
 
 	local currentHrp = State.referenceToEntity[player]
 	if currentHrp then
-		group:_add(currentHrp)
+		group:_addEntity(currentHrp)
 	end
 end
 
@@ -145,17 +188,43 @@ function PlayerTracker.unsubscribe(player: Player, group: Types.InternalGroup)
 
 	local currentHrp = State.referenceToEntity[player]
 	if currentHrp then
-		group:_remove(currentHrp)
+		group:_removeEntity(currentHrp)
 	end
 end
 
-Players.PlayerRemoving:Connect(function(player)
+function PlayerTracker.isSubscribed(player: Player, group: Types.InternalGroup): boolean
+	local subscriptions = playerSubscriptions[player]
+	return subscriptions ~= nil and subscriptions[group.id] ~= nil
+end
+
+function PlayerTracker.groupsOf(player: Player): { Types.InternalGroup }
+	local list = {}
+	for groupId, group in playerSubscriptions[player] or {} do
+		if State.groups[groupId] then
+			table.insert(list, group)
+		end
+	end
+	return list
+end
+
+function PlayerTracker.dropGroup(groupId: number)
+	for _, subscriptions in playerSubscriptions do
+		subscriptions[groupId] = nil
+	end
+end
+
+function stopTracking(player: Player)
 	local cleanup = activeTrackers[player]
 	if cleanup then
 		cleanup()
 	end
 	activeTrackers[player] = nil
 	playerSubscriptions[player] = nil
+end
+
+Players.PlayerRemoving:Connect(function(player)
+	leaving[player] = true
+	stopTracking(player)
 end)
 
 return PlayerTracker

@@ -17,6 +17,7 @@ local State = {
 
 	shapeCFrames = {} :: { [number]: CFrame },
 	shapeHalfSizes = {} :: { [number]: Vector3 },
+	shapeExtents = {} :: { [number]: Vector3 },
 	shapeTypes = {} :: { [number]: number },
 	shapeParts = {} :: { [number]: BasePart },
 
@@ -28,14 +29,13 @@ local State = {
 	shapeBoundsMax = {} :: { [number]: Vector3 },
 	shapeAxisAligned = {} :: { [number]: boolean },
 	treeExact = {} :: { [number]: boolean },
+	staleSlots = {} :: { [number]: true },
 
 	staticChanges = ZoneChanges.new(),
 	dynamicChanges = ZoneChanges.new(),
 
 	staticTree = LinearBVH.new(),
 	dynamicTree = LinearBVH.new(),
-	pendingStaticRebuild = false,
-	pendingDynamicRebuild = false,
 	staticVersion = 0,
 	dynamicVersion = 0,
 	logicVersion = 0,
@@ -46,8 +46,8 @@ local State = {
 	entityToGroups = {} :: { [Types.Entity]: { [number]: boolean } },
 	entityData = {} :: { [Types.Entity]: Types.EntityData },
 	entityToObservers = {} :: { [Types.Entity]: { [number]: boolean } },
-	entityToReference = (setmetatable({}, { __mode = 'kv' }) :: any) :: { [Types.Entity]: any },
-	referenceToEntity = (setmetatable({}, { __mode = 'kv' }) :: any) :: { [any]: Types.Entity },
+	entityToReference = (setmetatable({}, { __mode = 'k' }) :: any) :: { [Types.Entity]: any },
+	referenceToEntity = (setmetatable({}, { __mode = 'v' }) :: any) :: { [any]: Types.Entity },
 
 	dirtyProfiles = {} :: { [Types.Entity]: boolean },
 	dirtyTopology = {} :: { [Types.Entity]: boolean },
@@ -59,6 +59,7 @@ local State = {
 	observerEnteredCallbacks = {} :: { [number]: { (any, Types.Zone, Types.Entity) -> () } },
 	observerExitedCallbacks = {} :: { [number]: { (any, Types.Zone, Types.Entity) -> () } },
 	observerTransitionedCallbacks = {} :: { [number]: { (any, Types.Zone, Types.Entity) -> () } },
+	observerGroupTrackers = {} :: { [number]: { (entity: any, destroyedGroupId: number?) -> () } },
 	observerEnabled = {} :: { [number]: boolean },
 	observerSafety = {} :: { [number]: boolean },
 	observerUpdateRate = {} :: { [number]: number },
@@ -71,6 +72,7 @@ local State = {
 	zoneSoleObserver = {} :: { [number]: number },
 	zoneOccupants = {} :: { [number]: number },
 	zoneIdToZoneObj = {} :: { [number]: Types.InternalZone },
+	zonesBeingDestroyed = {} :: { [number]: true },
 	zoneSlotToZoneObj = {} :: { [number]: Types.InternalZone },
 	observerIdToObserverObj = {} :: { [number]: Types.InternalObserver },
 }

@@ -9,9 +9,20 @@ local RunService = game:GetService('RunService')
 
 local Types = require(script.Types)
 local Config = require(script.Config)
+local PlayerTracker = require(script.Core.PlayerTracker)
+local References = require(script.Core.References)
 local Scheduler = require(script.Core.Scheduler)
 local State = require(script.Core.State)
 local ZoneShapes = require(script.Core.ZoneShapes)
+local Destroyed = require(script.Utils.Destroyed)
+local Log = require(script.Utils.Log)
+local Snapshot = require(script.Utils.Snapshot)
+
+local function isPlayer(x: any): boolean
+	return typeof(x) == 'Instance' and x:IsA('Player')
+end
+
+local entityOf = References.entityOf
 
 local leavesAtPoint = ZoneShapes.leavesAtPoint
 local leafContainsPoint = ZoneShapes.leafContainsPoint
@@ -28,7 +39,7 @@ local entityToReference = State.entityToReference
 local referenceToEntity = State.referenceToEntity
 
 local shapeCFrames = State.shapeCFrames
-local shapeHalfSizes = State.shapeHalfSizes
+local shapeExtents = State.shapeExtents
 local dynamicSlots = State.dynamicSlots
 
 local queryHits = {} :: { number }
@@ -76,6 +87,17 @@ local QuickZone = {
 	@return QuickZone
 ]=]
 function QuickZone:configure(config: { enabled: boolean?, autoSyncRate: number?, frameBudget: number? }): QuickZone
+	if type(config) ~= 'table' then
+		Log.fatal('configure expects a config table, got %s.', nil, typeof(config))
+	end
+	if config.autoSyncRate ~= nil then
+		Scheduler.checkAutoSyncRate(config.autoSyncRate)
+	end
+	if config.frameBudget ~= nil then
+		local ms = config.frameBudget
+		Scheduler.checkFrameBudget(if type(ms) == 'number' then ms / 1000 else ms)
+	end
+
 	if config.enabled ~= nil then
 		self:setEnabled(config.enabled)
 	end
@@ -101,7 +123,7 @@ end
 	@return QuickZone
 ]=]
 function QuickZone:setEnabled(enabled: boolean): QuickZone
-	Scheduler.setEnabled(enabled)
+	Scheduler.setEnabled(not not enabled)
 	return self
 end
 
@@ -109,13 +131,15 @@ end
 	Manually processes the spatial queries and trigger callbacks.
 	This is only necessary if you disabled automatic updating.
 
+	Called from inside a callback, while an update is running, it does nothing: its work is done by the next update.
+
 	@tag Chainable
 	@method update
 	@within QuickZone
-	@param dt number -- Delta time
+	@param dt number? -- Delta time, 0 when left out
 	@return QuickZone
 ]=]
-function QuickZone:update(dt: number): QuickZone
+function QuickZone:update(dt: number?): QuickZone
 	Scheduler.update(dt)
 	return self
 end
@@ -166,6 +190,11 @@ end
 	end)
 	```
 
+	:::info Lifetime
+	The reference is forgotten once the entity leaves its last group, so set it again when you add the entity back.
+	The `HumanoidRootPart` of a player QuickZone tracks keeps the player as its reference; setting another one is ignored.
+	:::
+
 	@tag Chainable
 	@method setReference
 	@within QuickZone
@@ -176,18 +205,21 @@ end
 function QuickZone:setReference(entity: Entity, reference: any?): QuickZone
 	local oldReference = entityToReference[entity]
 
-	if reference == nil then
-		if not (typeof(oldReference) == 'Instance' and oldReference:IsA('Player')) then
-			if oldReference then
-				referenceToEntity[oldReference] = nil
-			end
-			entityToReference[entity] = nil
+	if isPlayer(oldReference) then
+		if reference ~= oldReference then
+			Log.warn("Cannot change the reference of a player's HumanoidRootPart. Ignoring request.", nil)
 		end
 		return self
 	end
+	if isPlayer(reference) then
+		return self
+	end
 
-	if not (typeof(reference) == 'Instance' and reference:IsA('Player')) then
-		entityToReference[entity] = reference
+	if oldReference ~= nil and oldReference ~= reference and referenceToEntity[oldReference] == entity then
+		referenceToEntity[oldReference] = nil
+	end
+	entityToReference[entity] = reference
+	if reference ~= nil then
 		referenceToEntity[reference] = entity
 	end
 
@@ -214,15 +246,17 @@ end
 	@return QuickZone
 ]=]
 function QuickZone:setFrameBudget(ms: number): QuickZone
-	local s = ms / 1000
-	Scheduler.setFrameBudget(s)
+	Scheduler.setFrameBudget(if type(ms) == 'number' then ms / 1000 else ms)
 	return self
 end
 
 --[=[
 	Instantly and safely removes the entity from QuickZone. 
 	It will be removed from all Groups, resolving any active Observers 
-	and firing their `onExit` events.
+	and firing their `onExit` events. Managed groups (`Group.players`, `Group.fromTag`) keep it,
+	and warn once, as they decide their own members.
+
+	Accepts a Player, an entity, or the reference an entity was given with `setReference`.
 
 	@tag Chainable
 	@method removeEntity
@@ -231,7 +265,16 @@ end
 	@return QuickZone
 ]=]
 function QuickZone:removeEntity(entity: any): QuickZone
-	entity = referenceToEntity[entity] or entity
+	local asked = {} :: { [any]: true }
+
+	if isPlayer(entity) then
+		for _, group in PlayerTracker.groupsOf(entity) do
+			asked[group] = true
+			group:remove(entity)
+		end
+	end
+
+	entity = entityOf(entity)
 
 	local groupIds = entityToGroups[entity]
 	if not groupIds then
@@ -243,10 +286,12 @@ function QuickZone:removeEntity(entity: any): QuickZone
 		table.insert(idsToRemove, groupId)
 	end
 
+	local reference = entityToReference[entity]
+	local target = if isPlayer(reference) then reference else entity
 	for _, groupId in idsToRemove do
 		local group = groups[groupId]
-		if group then
-			group:remove(entity)
+		if group and not asked[group] then
+			group:remove(target)
 		end
 	end
 
@@ -279,7 +324,7 @@ function QuickZone:getEntityOfReference(reference: any): Types.Entity?
 			return entity
 		end
 	elseif typeof(entity) == 'table' then
-		if entity.Position or entity.CFrame or entity.WorldPosition or entity.GetPivot then
+		if entity.Position or entity.CFrame or entity.Transform or entity.WorldPosition or entity.GetPivot then
 			return entity
 		end
 	end
@@ -292,7 +337,7 @@ end
 
 	@method getReferenceOfEntity
 	@within QuickZone
-	@param reference any
+	@param entity Entity
 	@return any
 ]=]
 function QuickZone:getReferenceOfEntity(entity: any): any
@@ -403,7 +448,7 @@ end
 	@return { Zone }
 ]=]
 function QuickZone:getZonesOfEntity(entity: any): { Types.Zone }
-	entity = referenceToEntity[entity] or entity
+	entity = entityOf(entity)
 	local data = entityData[entity]
 	if not data or not data.activeObserverMemberships then
 		return {}
@@ -436,10 +481,10 @@ end
 	@return { Group }
 ]=]
 function QuickZone:getGroupsOfEntity(entity: any): { Types.Group }
-	entity = referenceToEntity[entity] or entity
+	entity = entityOf(entity)
 	local groupIds = entityToGroups[entity]
 	if not groupIds then
-		return {}
+		return if isPlayer(entity) then PlayerTracker.groupsOf(entity) else {}
 	end
 
 	local results = {}
@@ -457,73 +502,80 @@ function QuickZone:getGroupsOfEntity(entity: any): { Types.Group }
 end
 
 --[=[
-	Returns a zero-allocation iterator for all Groups.
+	Returns an iterator for all Groups.
+	Safe to use while groups are added and removed: those removed before the loop reaches them
+	are skipped, those added are not visited. Finishing the loop lets the next one reuse its memory.
 
 	@method iterGroups
 	@within QuickZone
 	@return () -> Group?
 ]=]
 function QuickZone:iterGroups(): () -> Types.Group?
-	local groupId: number? = nil
+	local nextGroup = Snapshot.keys(groups)
 	return function(): Types.Group?
-		groupId = next(groups, groupId)
-		return groupId and groups[groupId] or nil
+		local _, group = nextGroup()
+		return group
 	end
 end
 
 --[=[
-	Returns a zero-allocation iterator for all Zones.
+	Returns an iterator for all Zones.
+	Safe to use while zones are added and removed: those removed before the loop reaches them
+	are skipped, those added are not visited. Finishing the loop lets the next one reuse its memory.
 
 	@method iterZones
 	@within QuickZone
 	@return () -> Zone?
 ]=]
 function QuickZone:iterZones(): () -> Types.Zone?
-	local zoneId: number? = nil
-
+	local nextZone = Snapshot.keys(zoneIdToZoneObj)
 	return function(): Types.Zone?
-		zoneId = next(zoneIdToZoneObj, zoneId)
-		return zoneId and zoneIdToZoneObj[zoneId] or nil
+		local _, zone = nextZone()
+		return zone
 	end
 end
 
 --[=[
-	Returns a zero-allocation iterator for all entities.
+	Returns an iterator for all entities.
+	Safe to use while entities are added and removed: those removed before the loop reaches them
+	are skipped, those added are not visited. Finishing the loop lets the next one reuse its memory.
 
 	@method iterEntities
 	@within QuickZone
 	@return () -> any?
 ]=]
 function QuickZone:iterEntities(): () -> any?
-	local entity: Types.Entity? = nil
-
+	local nextEntity = Snapshot.keys(entityData)
 	return function(): any?
-		entity = next(entityData, entity)
-		if entity then
+		local entity = nextEntity()
+		if entity ~= nil then
 			return entityToReference[entity] or entity
 		end
-		return entity
+		return nil
 	end
 end
 
 --[=[
-	Returns a zero-allocation iterator for all Observers.
+	Returns an iterator for all Observers.
+	Safe to use while observers are added and removed: those removed before the loop reaches them
+	are skipped, those added are not visited. Finishing the loop lets the next one reuse its memory.
 
 	@method iterObservers
 	@within QuickZone
 	@return () -> Observer?
 ]=]
 function QuickZone:iterObservers(): () -> Types.Observer<any>?
-	local observerId: number? = nil
-
+	local nextObserver = Snapshot.keys(observerIdToObserverObj)
 	return function(): Types.Observer<any>?
-		observerId = next(observerIdToObserverObj, observerId)
-		return observerId and observerIdToObserverObj[observerId] or nil
+		local _, observer = nextObserver()
+		return observer
 	end
 end
 
 --[=[ 
-	Returns a zero-allocation iterator for all Groups that the specified entity is currently in.
+	Returns an iterator for all Groups that the specified entity is currently in.
+	Safe to use while groups are added and removed: those removed before the loop reaches them
+	are skipped, those added are not visited. Finishing the loop lets the next one reuse its memory.
 
 	@method iterGroupsOfEntity
 	@within QuickZone
@@ -531,19 +583,35 @@ end
 	@return () -> Group?
 ]=]
 function QuickZone:iterGroupsOfEntity(entity: any): () -> Types.Group?
-	entity = referenceToEntity[entity] or entity
+	entity = entityOf(entity)
 
 	local groupIds = entityToGroups[entity]
 	if not groupIds then
-		return function()
-			return nil
+		local list = if isPlayer(entity) then PlayerTracker.groupsOf(entity) else {}
+		local i = 0
+		return function(): Types.Group?
+			while true do
+				i += 1
+				local group = list[i]
+				if group == nil or not Destroyed.isDead(group) then
+					return group
+				end
+			end
 		end
 	end
 
-	local groupId: number? = nil
+	local nextGroupId = Snapshot.keys(groupIds)
 	return function(): Types.Group?
-		groupId = next(groupIds, groupId)
-		return groupId and groups[groupId] or nil
+		while true do
+			local groupId = nextGroupId()
+			if groupId == nil then
+				return nil
+			end
+			local group = groups[groupId]
+			if group then
+				return group
+			end
+		end
 	end
 end
 
@@ -556,7 +624,7 @@ end
 	@return () -> Zone?
 ]=]
 function QuickZone:iterZonesOfEntity(entity: any): () -> Types.Zone?
-	entity = referenceToEntity[entity] or entity
+	entity = entityOf(entity)
 
 	local data = entityData[entity]
 	if not data or not data.activeObserverMemberships then
@@ -565,19 +633,17 @@ function QuickZone:iterZonesOfEntity(entity: any): () -> Types.Zone?
 		end
 	end
 
-	local memberships = data.activeObserverMemberships
+	local nextMembership = Snapshot.keys(data.activeObserverMemberships)
 	local seenZones: { [number]: boolean } = {}
-	local observerId: number?
 
 	return function(): Types.Zone?
 		while true do
-			observerId = next(memberships, observerId)
+			local observerId, zoneId = nextMembership()
 			if not observerId then
 				return nil
 			end
 
-			local zoneId = memberships[observerId :: number]
-			if seenZones[zoneId] then
+			if seenZones[zoneId :: number] then
 				continue
 			end
 
@@ -593,7 +659,7 @@ end
 
 --[=[
 	Returns an iterator that returns every Zone intersecting the given point.
-	Ideal for zero-allocation ECS queries. Safe to `break` out of early.
+	Ideal for ECS queries. Safe to `break` out of early.
 
 	:::info Changes while iterating
 	The zones whose bounds hold the point are found when the iterator is created. Each is checked against
@@ -631,7 +697,7 @@ function QuickZone:iterZonesAtPoint(point: Vector3): () -> Types.Zone?
 		while index < count do
 			index += 1
 			local zone = candidates[index]
-			if not zone.destroyed and containsPoint(zone.slot, point) then
+			if not Destroyed.isDead(zone) and containsPoint(zone.slot, point) then
 				return zone
 			end
 		end
@@ -720,7 +786,7 @@ function QuickZone:visualize(enabled: boolean): QuickZone
 		for slot, cframe in shapeCFrames do
 			local visual = getOrCreateVisual(slot)
 			local box = visual.adornment
-			local halfSize = shapeHalfSizes[slot]
+			local halfSize = shapeExtents[slot]
 			local size = halfSize * 2
 
 			local observers = zoneAttachedObservers[slot]
@@ -733,10 +799,10 @@ function QuickZone:visualize(enabled: boolean): QuickZone
 			end
 
 			if visual.shape == 'Ball' then
-				box.Radius = math.max(halfSize.X, halfSize.Y, halfSize.Z)
+				box.Radius = halfSize.X
 				box.CFrame = cframe
 			elseif visual.shape == 'Cylinder' then
-				box.Radius = math.max(halfSize.X, halfSize.Z)
+				box.Radius = halfSize.Y
 				box.Height = size.X
 				box.CFrame = cframe * CFrame.Angles(0, math.rad(90), 0)
 			else
