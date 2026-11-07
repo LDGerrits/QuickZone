@@ -45,7 +45,7 @@ local SHRINK_FACTOR = 4
 local LinearBVH = {}
 
 function LinearBVH.new(): Types.Tree
-	return { buffer = buffer.create(0), count = 0, cost = 0, refitSkips = 0, membersChanged = false }
+	return { buffer = buffer.create(0), count = 0, cost = 0, refitSkips = 0, pending = false, membersChanged = false }
 end
 
 local EMPTY_BUFFER = buffer.create(0)
@@ -69,9 +69,11 @@ local buildBoundsMax = EMPTY_BOUNDS
 local buildBuffer = EMPTY_BUFFER
 local buildCost = 0
 
--- Half the surface area, the usual BVH cost
+-- Half the surface area, the usual BVH cost. 0 for a node with an infinite zone, which is huge in any layout. Its
+-- area would make the cost infinite or NaN, and the refit check never ask for a rebuild
 local function halfArea(dx: number, dy: number, dz: number): number
-	return dx * dy + dy * dz + dz * dx
+	local area = dx * dy + dy * dz + dz * dx
+	return if area < math.huge then area else 0
 end
 
 -- Grows the scratch space for count members, or shrinks it once the tree it was grown for mostly
@@ -260,10 +262,14 @@ function LinearBVH.build(
 	local max = NEGATIVE_HUGE_VECTOR
 	local count = 0
 
-	-- Collect members and the scene bounds
+	-- Collect members and the scene the Morton codes span, which is where their centers are. Infinite or
+	-- NaN centers are left out, as is the size, so one huge zone doesn't put every other in the same cell
 	for id in members do
-		min = vector.min(min, boundsMin[id])
-		max = vector.max(max, boundsMax[id])
+		local position = positions[id]
+		if position - position == Vector3.zero then
+			min = vector.min(min, position)
+			max = vector.max(max, position)
+		end
 
 		count += 1
 		memberIds[count] = id
@@ -276,6 +282,11 @@ function LinearBVH.build(
 		tree.count = 0
 		tree.cost = 0
 		return
+	end
+
+	-- No zone has a finite center
+	if min.X > max.X then
+		min, max = Vector3.zero, Vector3.zero
 	end
 
 	-- Add padding to avoid edge cases with flat scenes

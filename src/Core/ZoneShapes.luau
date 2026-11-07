@@ -12,6 +12,11 @@ local State = require(script.Parent.State)
 local Types = require(script.Parent.Parent.Types)
 
 local BLOCK_SHAPE_VALUE = Enum.PartType.Block.Value
+local BALL_SHAPE_VALUE = Enum.PartType.Ball.Value
+local CYLINDER_SHAPE_VALUE = Enum.PartType.Cylinder.Value
+-- Bounds that contain nothing and widen nothing they are merged into
+local EMPTY_MIN = Vector3.one * math.huge
+local EMPTY_MAX = -EMPTY_MIN
 
 local getBounds = Geometry.getBounds
 local queryPoint = LinearBVH.queryPoint
@@ -19,6 +24,7 @@ local isPointInShape = Geometry.isPointInShape
 
 local shapeCFrames = State.shapeCFrames
 local shapeHalfSizes = State.shapeHalfSizes
+local shapeExtents = State.shapeExtents
 local shapeTypes = State.shapeTypes
 local shapeParts = State.shapeParts
 local shapePositions = State.shapePositions
@@ -29,6 +35,7 @@ local shapeBoundsMin = State.shapeBoundsMin
 local shapeBoundsMax = State.shapeBoundsMax
 local shapeAxisAligned = State.shapeAxisAligned
 local treeExact = State.treeExact
+local staleSlots = State.staleSlots
 local staticSlots = State.staticSlots
 local dynamicSlots = State.dynamicSlots
 local dynamicTree = State.dynamicTree
@@ -45,29 +52,35 @@ local function changesOf(isDynamic: boolean): Types.ZoneChanges
 	return if isDynamic then dynamicChanges else staticChanges
 end
 
-local function markPending(isDynamic: boolean)
-	if isDynamic then
-		State.pendingDynamicRebuild = true
-	else
-		State.pendingStaticRebuild = true
-	end
+local function treeOf(isDynamic: boolean): Types.Tree
+	return if isDynamic then dynamicTree else staticTree
 end
 
 -- Zones were added to or removed from the tree, so it must be rebuilt rather than refit
 local function markMembersChanged(isDynamic: boolean)
-	markPending(isDynamic)
-	if isDynamic then
-		dynamicTree.membersChanged = true
-	else
-		staticTree.membersChanged = true
+	local tree = treeOf(isDynamic)
+	tree.pending = true
+	tree.membersChanged = true
+end
+
+-- The half size a shape fills, like a part of that size. Negative sizes fill nothing past the center
+local function extentsOf(halfSize: Vector3, shapeType: number): Vector3
+	local extents = vector.max(halfSize, Vector3.zero)
+	if shapeType == BALL_SHAPE_VALUE then
+		local radius = math.min(extents.X, extents.Y, extents.Z)
+		return Vector3.new(radius, radius, radius)
+	elseif shapeType == CYLINDER_SHAPE_VALUE then
+		local radius = math.min(extents.Y, extents.Z)
+		return Vector3.new(extents.X, radius, radius)
 	end
+	return extents
 end
 
 -- Recomputes the world-space shape from the geometry
 local function refresh(slot: number)
 	local isDynamic = dynamicSlots[slot] == true
-	local halfSize = shapeHalfSizes[slot]
 	local shapeType = shapeTypes[slot]
+	local halfSize = extentsOf(shapeHalfSizes[slot], shapeType)
 
 	local x, y, z, r00, r01, r02, r10, r11, r12, r20, r21, r22 = shapeCFrames[slot]:GetComponents()
 	local position = Vector3.new(x, y, z)
@@ -75,8 +88,12 @@ local function refresh(slot: number)
 	local up = Vector3.new(r01, r11, r21)
 	local back = Vector3.new(r02, r12, r22)
 	local boundsMin, boundsMax = getBounds(position, right, up, back, halfSize)
+	-- A NaN position or size would spread NaN to every tree node above the leaf, hiding other zones
+	if boundsMin ~= boundsMin or boundsMax ~= boundsMax then
+		boundsMin, boundsMax = EMPTY_MIN, EMPTY_MAX
+	end
 
-	-- Entities in the old or new box may be affected
+	-- Entities in the old or new box may be affected. Checked here too, as zones moving every frame soon fill the log
 	local changes = changesOf(isDynamic)
 	if not changes.all then
 		local oldMin = shapeBoundsMin[slot]
@@ -86,6 +103,7 @@ local function refresh(slot: number)
 		ZoneChanges.add(changes, boundsMin, boundsMax)
 	end
 
+	shapeExtents[slot] = halfSize
 	shapePositions[slot] = position
 	shapeRights[slot] = right
 	shapeUps[slot] = up
@@ -97,8 +115,9 @@ local function refresh(slot: number)
 
 	-- Leaf is stale until the next rebuild
 	treeExact[slot] = nil
+	staleSlots[slot] = true
 
-	markPending(isDynamic)
+	treeOf(isDynamic).pending = true
 end
 
 local ZoneShapes = {}
@@ -165,7 +184,8 @@ function ZoneShapes.isDynamic(slot: number): boolean
 	return dynamicSlots[slot] == true
 end
 
--- Moves a zone between the static and dynamic trees. Its shape stays, so no zone change is recorded
+-- Moves a zone between the static and dynamic trees. Its shape stays, but it is recorded as a change in both,
+-- as entities only query the trees their observers have zones in
 function ZoneShapes.setDynamic(slot: number, isDynamic: boolean)
 	if (dynamicSlots[slot] == true) == isDynamic then
 		return
@@ -180,6 +200,13 @@ function ZoneShapes.setDynamic(slot: number, isDynamic: boolean)
 	end
 	markMembersChanged(true)
 	markMembersChanged(false)
+	staleSlots[slot] = true
+
+	local min = shapeBoundsMin[slot]
+	if min then
+		ZoneChanges.add(staticChanges, min, shapeBoundsMax[slot])
+		ZoneChanges.add(dynamicChanges, min, shapeBoundsMax[slot])
+	end
 end
 
 -- For changes that don't alter the shape, like attaching
@@ -200,6 +227,7 @@ function ZoneShapes.remove(slot: number)
 
 	shapeCFrames[slot] = nil
 	shapeHalfSizes[slot] = nil
+	shapeExtents[slot] = nil
 	shapeTypes[slot] = nil
 	shapeParts[slot] = nil
 	shapePositions[slot] = nil
@@ -210,12 +238,16 @@ function ZoneShapes.remove(slot: number)
 	shapeBoundsMax[slot] = nil
 	shapeAxisAligned[slot] = nil
 	treeExact[slot] = nil
+	staleSlots[slot] = nil
 end
 
--- Called after a tree is rebuilt
+-- Called after a tree is rebuilt. Only stale leaves can have changed, as every write marks its slot
 function ZoneShapes.markBuilt(slots: { [number]: any })
-	for slot in slots do
-		treeExact[slot] = shapeAxisAligned[slot]
+	for slot in staleSlots do
+		if slots[slot] then
+			treeExact[slot] = shapeAxisAligned[slot]
+			staleSlots[slot] = nil
+		end
 	end
 end
 
@@ -231,7 +263,7 @@ function ZoneShapes.containsPoint(slot: number, point: Vector3): boolean
 		shapeRights[slot],
 		shapeUps[slot],
 		shapeBacks[slot],
-		shapeHalfSizes[slot],
+		shapeExtents[slot],
 		shapeType,
 		shapeParts[slot]
 	)

@@ -66,6 +66,9 @@ local ctx_candidateIndex = table.create(16) :: { [number]: number }
 local ctx_candidateList = table.create(16) :: { [number]: number }
 local ctx_linkedObservers: { [number]: boolean }
 local ctx_currentMemberships: { [number]: number }
+-- The bucket and index of the entity being checked, so a tick that errors resumes after it
+local ctx_rate: number? = nil
+local ctx_index = 0
 
 local frameBudget = Config.Scheduler.frameBudget
 local autoSyncRate = Config.Scheduler.autoSyncRate
@@ -77,6 +80,7 @@ local buckets = State.buckets
 local nextBucketIndex = 1 -- Round-robin pointer
 local bucketLastProcessedIndex = {} :: { [number]: number }
 local BUDGET_CHECK = 32
+local NOWHERE = Vector3.new(0 / 0, 0 / 0, 0 / 0)
 
 local STRAT_POS = Config.Strategy.POS
 local STRAT_PRIM = Config.Strategy.PRIM
@@ -84,6 +88,41 @@ local STRAT_WORLD = Config.Strategy.WORLD
 local STRAT_CFRAME = Config.Strategy.CFRAME
 local STRAT_TRANSFORM = Config.Strategy.TRANSFORM
 local STRAT_PIVOT = Config.Strategy.PIVOT
+
+local Scheduler = {}
+
+-- The entity's observers changed their settings, so its rate, precision and trees are worked out at the next tick
+function Scheduler.reroute(entity: Types.Entity)
+	dirtyProfiles[entity] = true
+	dirtyTopology[entity] = true
+end
+
+-- The entity's groups or their observers changed. Rerouted, and checked at the next tick also when it stands
+-- still, as another observer may take it over
+function Scheduler.recheck(entity: Types.Entity)
+	Scheduler.reroute(entity)
+	local data = entityData[entity]
+	if data then
+		data.logicVersion = -1
+	end
+end
+
+-- Takes an entity out of the bucket of its update rate, swapping the last one into its place
+function Scheduler.leaveBucket(entity: Types.Entity, data: Types.EntityData)
+	local bucket = buckets[data.updateRate]
+	local idx = data.bucketIndex
+	-- Already out: the slot is empty or holds the entity swapped into it
+	if not bucket or bucket[idx] ~= entity then
+		return
+	end
+
+	local last = #bucket
+	local lastEntity = bucket[last]
+	bucket[idx] = lastEntity
+	entityData[lastEntity].bucketIndex = idx
+	bucket[last] = nil
+	data.bucketIndex = 0
+end
 
 local function processProfileChange(entity: Types.Entity)
 	local groups = entityToGroups[entity]
@@ -125,29 +164,11 @@ local function processProfileChange(entity: Types.Entity)
 	end
 
 	local data = entityData[entity]
-	local currentRate = data.updateRate
 
 	-- Swap buckets
-	if currentRate ~= maxRate then
-		-- Remove from old bucket
-		if currentRate and currentRate > 0 and buckets[currentRate] then
-			local oldBucket = buckets[currentRate]
-			local idx = data.bucketIndex
-			local maxEntities = #oldBucket
-			local lastEntity = oldBucket[maxEntities]
+	if data.updateRate ~= maxRate then
+		Scheduler.leaveBucket(entity, data)
 
-			-- We swap and then pop to avoid shifting all entities down
-			if idx ~= maxEntities then
-				oldBucket[idx] = lastEntity
-				if entityData[lastEntity] then
-					entityData[lastEntity].bucketIndex = idx
-				end
-			end
-
-			oldBucket[maxEntities] = nil
-		end
-
-		-- Add to new bucket
 		if maxRate > 0 then
 			if not buckets[maxRate] then
 				buckets[maxRate] = {}
@@ -161,13 +182,12 @@ local function processProfileChange(entity: Types.Entity)
 			local newIdx = #newBucket + 1
 			newBucket[newIdx] = entity
 			data.bucketIndex = newIdx
-		else
-			data.bucketIndex = 0 -- Entity is not in a bucket, so no processing
 		end
 
 		data.updateRate = maxRate
 	end
 
+	-- Rates are above 0, so a rate of 0 means no observer watches the entity
 	if maxRate > 0 then
 		data.precisionSq = minPrecSq
 		entityToObservers[entity] = linkedObservers
@@ -270,8 +290,6 @@ local function queryTree(tree: Types.Tree, position: Vector3)
 	end
 end
 
-local Scheduler = {}
-
 local function runTick(dt: number)
 	local start = os.clock()
 
@@ -323,11 +341,9 @@ local function runTick(dt: number)
 		end
 	end
 
+	-- No return here when the rebuild used up the budget, as entities would never be checked while zones keep
+	-- moving. The loop below checks the budget every few entities, so each tick makes some progress
 	Scheduler.rebuildTrees()
-
-	if (os.clock() - start) > frameBudget then
-		return
-	end
 
 	local numBuckets = #bucketList
 	if numBuckets == 0 then
@@ -354,8 +370,9 @@ local function runTick(dt: number)
 			continue
 		end
 
+		-- At least one, also when the quota is NaN from an infinite rate and no time passed
 		local rawQuota = math.ceil(totalEntities * rate * dt)
-		local workQuota = math.clamp(rawQuota, 1, totalEntities)
+		local workQuota = if rawQuota >= totalEntities then totalEntities elseif rawQuota >= 1 then rawQuota else 1
 
 		local processed = 0
 		local idx = bucketLastProcessedIndex[rate] or 1
@@ -364,8 +381,10 @@ local function runTick(dt: number)
 		end
 
 		local budgetCheckCountdown = BUDGET_CHECK
+		ctx_rate = rate
 
 		while processed < workQuota do
+			ctx_index = idx
 			local entity = list[idx]
 			local data = entityData[entity] :: Types.EntityData
 
@@ -377,14 +396,20 @@ local function runTick(dt: number)
 			elseif strategy == STRAT_WORLD then
 				position = (entity :: Attachment).WorldPosition
 			elseif strategy == STRAT_CFRAME then
-				position = (entity :: BasePart).CFrame.Position
+				local cframe = (entity :: BasePart).CFrame
+				position = cframe and cframe.Position
 			elseif strategy == STRAT_TRANSFORM then
-				position = (entity :: any).Transform.Position
+				local transform = (entity :: any).Transform
+				position = transform and transform.Position
 			elseif strategy == STRAT_PRIM then
 				local prim = (entity :: Model).PrimaryPart
 				position = prim and prim.Position or (entity :: Model):GetPivot().Position
 			elseif strategy == STRAT_PIVOT then
 				position = (entity :: any):GetPivot().Position
+			end
+			-- A table entity without a position is nowhere, rather than an error that stops every entity after it
+			if not position then
+				position = NOWHERE
 			end
 
 			local needsStatic = data.needsStatic
@@ -398,7 +423,8 @@ local function runTick(dt: number)
 				local dy = position.Y - lastPosition.Y
 				local dz = position.Z - lastPosition.Z
 
-				shouldCheck = (dx * dx + dy * dy + dz * dz) >= data.precisionSq
+				-- A NaN position counts as moved, so the entity leaves its zone instead of keeping it forever
+				shouldCheck = not ((dx * dx + dy * dy + dz * dz) < data.precisionSq)
 			end
 
 			-- Standing still, so only zone changes at either position matter
@@ -414,6 +440,13 @@ local function runTick(dt: number)
 				if not shouldCheck then
 					data.staticVersion = staticVersion
 				end
+			end
+
+			-- A callback earlier this tick changed its groups or their observers, which apply from the next tick.
+			-- Checked now, an observer it lost could still win over one it has, and make it leave that one
+			if shouldCheck and dirtyProfiles[entity] then
+				data.logicVersion = -1
+				shouldCheck = false
 			end
 
 			if shouldCheck then
@@ -501,8 +534,15 @@ local function runTick(dt: number)
 						reference,
 						zone,
 						entity,
-						observerSafety[observerId]
+						observerSafety[observerId],
+						zoneIdx
 					)
+				end
+
+				-- A callback changed its groups or their observers, which only applies from the next tick,
+				-- so it is checked again then even when standing still
+				if dirtyProfiles[entity] then
+					data.logicVersion = -1
 				end
 			end
 
@@ -530,6 +570,7 @@ local function runTick(dt: number)
 		end
 
 		bucketLastProcessedIndex[rate] = idx
+		ctx_rate = nil
 
 		if (os.clock() - start) > frameBudget then
 			break
@@ -537,19 +578,48 @@ local function runTick(dt: number)
 	end
 end
 
--- Set while a tick runs. A callback updating again would clobber the tick in progress,
--- so that update is skipped and its work is left to the next tick
-local ticking = false
+-- After a tick errored partway, as a bad entity or reference can make it. Without this, the candidates of the
+-- entity being checked would stay and freeze their observers, and every tick would stop at the same entity
+local function recoverFromError()
+	ctx_cCount = 0
+	table.clear(ctx_candidateList)
+	table.clear(ctx_candidatePriority)
+	table.clear(ctx_candidateIndex)
 
-function Scheduler.update(dt: number)
-	if ticking then
+	if ctx_rate then
+		bucketLastProcessedIndex[ctx_rate] = ctx_index + 1
+		ctx_rate = nil
+	end
+end
+
+-- The thread running a tick, set while one runs. A callback updating again would clobber the tick in progress,
+-- so that update is skipped and its work is left to the next tick. Suspended rather than running, it was an
+-- unsafe callback that yielded, which is warned about once per stall
+local tickThread: thread? = nil
+local warnedYield = false
+
+function Scheduler.update(dt: number?)
+	if tickThread then
+		if not warnedYield and coroutine.status(tickThread) == 'suspended' then
+			warnedYield = true
+			Log.warn(
+				'An unsafe callback (safety = false) yielded, so QuickZone waits for it to resume before it '
+					.. 'updates again. Unsafe callbacks must not yield.',
+				nil
+			)
+		end
 		return
 	end
 
-	ticking = true
-	local ok, trace = xpcall(runTick, debug.traceback, dt)
-	ticking = false
+	-- A missing, NaN or negative time step would stop auto-syncing for good
+	local step = if type(dt) == 'number' and dt >= 0 then dt else 0
+
+	tickThread = coroutine.running()
+	local ok, trace = xpcall(runTick, debug.traceback, step)
+	tickThread = nil
+	warnedYield = false
 	if not ok then
+		recoverFromError()
 		error(trace, 0)
 	end
 end
@@ -567,19 +637,25 @@ function Scheduler.setEnabled(enabled: boolean)
 	end
 end
 
+function Scheduler.checkAutoSyncRate(hz: any)
+	if type(hz) ~= 'number' or hz ~= hz then
+		Log.fatal('autoSyncRate must be a number, got %s. Use 0 to stop auto-syncing.', nil, tostring(hz))
+	end
+end
+
 function Scheduler.setAutoSyncRate(hz: number)
-	if hz <= 0 then
-		autoSyncRate = 0
-	else
-		autoSyncRate = hz
+	Scheduler.checkAutoSyncRate(hz)
+	autoSyncRate = if hz > 0 then hz else 0
+end
+
+function Scheduler.checkFrameBudget(n: any)
+	if type(n) ~= 'number' or not (n > 0) then
+		Log.fatal('frameBudget must be greater than 0.', nil)
 	end
 end
 
 function Scheduler.setFrameBudget(n: number)
-	if n <= 0 then
-		Log.fatal('frameBudget must be greater than 0.', nil)
-	end
-
+	Scheduler.checkFrameBudget(n)
 	frameBudget = n
 end
 
@@ -589,18 +665,17 @@ local function updateTree(tree: Types.Tree, members: { [number]: any })
 		LinearBVH.build(tree, members, shapeBoundsMin, shapeBoundsMax, shapePositions)
 		tree.membersChanged = false
 	end
+	tree.pending = false
 	ZoneShapes.markBuilt(members)
 end
 
 function Scheduler.rebuildTrees()
-	if State.pendingDynamicRebuild then
+	if dynamicTree.pending then
 		updateTree(dynamicTree, dynamicSlots)
-		State.pendingDynamicRebuild = false
 	end
 
-	if State.pendingStaticRebuild then
+	if staticTree.pending then
 		updateTree(staticTree, staticSlots)
-		State.pendingStaticRebuild = false
 	end
 
 	-- New version for every tree that changed
