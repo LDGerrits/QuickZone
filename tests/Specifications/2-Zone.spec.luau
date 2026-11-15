@@ -10,7 +10,8 @@ local Util = require(TestFolder.Util)
 
 local Types = require(ReplicatedStorage.QuickZone.Types)
 local QuickZone = require(ReplicatedStorage.QuickZone)
-local State = require(ReplicatedStorage.QuickZone.Core.State)
+local Registry = require(ReplicatedStorage.QuickZone.Core.Registry)
+local ZoneShapes = require(ReplicatedStorage.QuickZone.Core.ZoneShapes)
 local Zone = QuickZone.Zone
 
 local SHAPE_TYPES = Util.SHAPES
@@ -712,6 +713,21 @@ return function(Tiniest: Tiniest)
 			part:Destroy()
 		end)
 
+		Test('A zone without a reference starts syncing once it gets one.', function()
+			local part = CreatePart()
+			local zone = Zone.new({ cframe = CFrame.identity, size = Vector3.one * 10 })
+			zone:setAutoSync(true)
+			Expect(zone:isDynamic()).is_true()
+
+			zone:setReference(part)
+			part.CFrame = CFrame.new(25, 0, 0)
+			QuickZone:update(1 / 10)
+
+			Expect(zone:getPosition()).is(Vector3.new(25, 0, 0))
+			zone:destroy()
+			part:Destroy()
+		end)
+
 		Test('Reference size changes propagate to the zone.', function()
 			local size = Vector3.one * 20
 			local part = CreatePart({ Size = Vector3.one * 10 })
@@ -1347,18 +1363,18 @@ return function(Tiniest: Tiniest)
 				zone:setReference(part)
 			end)
 			zone:destroy()
-			local stillSyncing = State.autoSyncZones[slot] ~= nil
+			local stillSyncing = Registry.autoSyncZones[slot] ~= nil
 
 			part.Size = Vector3.one * 20
 			part.CFrame = CFrame.new(0, 3100, 0)
 			task.wait() -- Deferred property signals
-			local resized = State.shapeHalfSizes[slot] ~= nil
+			local resized = ZoneShapes.shapeHalfSizes[slot] ~= nil
 			local updated = pcall(QuickZone.update, QuickZone, 1)
-			local moved = State.shapeCFrames[slot] ~= nil
+			local moved = ZoneShapes.shapeCFrames[slot] ~= nil
 
-			State.autoSyncZones[slot] = nil
-			State.shapeHalfSizes[slot] = nil
-			State.shapeCFrames[slot] = nil
+			Registry.autoSyncZones[slot] = nil
+			ZoneShapes.shapeHalfSizes[slot] = nil
+			ZoneShapes.shapeCFrames[slot] = nil
 			part:Destroy()
 			QuickZone:rebuild()
 
@@ -1492,6 +1508,57 @@ return function(Tiniest: Tiniest)
 			zones:destroy()
 			partA:Destroy()
 			partB:Destroy()
+		end)
+
+		Test('A config of false counts as no config.', function()
+			local part = CreatePart()
+			local zones = Zone.fromParts({ part }, false :: any)
+
+			Expect(zones:isDynamic()).never_is_true()
+			zones:destroy()
+			part:Destroy()
+		end)
+
+		Test('A Zones that stops auto-syncing gives late zones dynamic and not syncing.', function()
+			local parentFolder = Instance.new('Folder')
+			parentFolder.Parent = workspace
+			local zones = Zone.fromChildren(parentFolder, { autoSync = true })
+			zones:setAutoSync(false)
+			Expect(zones:isDynamic()).is_true()
+
+			local part = CreatePart({ CFrame = CFrame.new(30, 0, 0) })
+			part.Parent = parentFolder
+			task.wait()
+
+			local late = zones:getZones()[1]
+			Expect(late:isDynamic()).is_true()
+			part.CFrame = CFrame.new(60, 0, 0)
+			QuickZone:update(1 / 10)
+			Expect(late:getPosition()).is(Vector3.new(30, 0, 0))
+
+			zones:destroy()
+			parentFolder:Destroy()
+		end)
+
+		Test('A Zones made static gives late zones static and not syncing.', function()
+			local parentFolder = Instance.new('Folder')
+			parentFolder.Parent = workspace
+			local zones = Zone.fromChildren(parentFolder, { autoSync = true })
+			zones:setDynamic(false)
+			Expect(zones:isDynamic()).never_is_true()
+
+			local part = CreatePart({ CFrame = CFrame.new(30, 0, 0) })
+			part.Parent = parentFolder
+			task.wait()
+
+			local late = zones:getZones()[1]
+			Expect(late:isDynamic()).never_is_true()
+			part.CFrame = CFrame.new(60, 0, 0)
+			QuickZone:update(1 / 10)
+			Expect(late:getPosition()).is(Vector3.new(30, 0, 0))
+
+			zones:destroy()
+			parentFolder:Destroy()
 		end)
 
 		Test('Zones:sync pulls every inner zone from its own reference.', function()

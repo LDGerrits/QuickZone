@@ -3,7 +3,7 @@
 local Log = require(script.Parent.Log)
 local Types = require(script.Parent.Parent.Types)
 
-type Destroyable = { phase: Types.Phase, onDestroyCallbacks: { () -> () }? }
+type Destroyable = Types.Destroyable
 
 local Destroyed = {}
 
@@ -15,9 +15,36 @@ function Destroyed.begin(object: Destroyable): boolean
 	return true
 end
 
+local function ignoreDestroy() end
+
+local deadMetatables = {} :: { [any]: any }
+
+local function deadMetatableOf(class: any): any
+	local dead = deadMetatables[class]
+	if dead == nil then
+		dead = {
+			__index = function(_, key): any
+				if key == 'destroy' then
+					return ignoreDestroy
+				end
+				if type(class[key]) == 'function' then
+					return function()
+						Log.fatal('Cannot call %s, as the object was destroyed.', nil, tostring(key))
+					end
+				end
+				return nil
+			end,
+		}
+		deadMetatables[class] = dead
+	end
+	return dead
+end
+
 function Destroyed.finish(object: Destroyable)
 	object.phase = 'dead'
-	setmetatable(object :: any, nil)
+	local metatable = getmetatable(object :: any)
+	local class = metatable and metatable.__index
+	setmetatable(object :: any, if type(class) == 'table' then deadMetatableOf(class) else nil)
 end
 
 function Destroyed.isDestroyed(object: any): boolean
@@ -29,9 +56,7 @@ function Destroyed.isDead(object: any): boolean
 end
 
 function Destroyed.connect(object: Destroyable, callback: () -> ()): () -> ()
-	if type(callback) ~= 'function' then
-		Log.fatal('Expected a callback function, got %s.', nil, typeof(callback))
-	end
+	Log.checkCallback(callback)
 
 	local callbacks = object.onDestroyCallbacks or {}
 	object.onDestroyCallbacks = callbacks

@@ -11,8 +11,11 @@ local Util = require(TestFolder.Util)
 local withCleanup = Util.withCleanup
 
 local QuickZone = require(ReplicatedStorage.QuickZone)
-local Scheduler = require(ReplicatedStorage.QuickZone.Core.Scheduler)
-local State = require(ReplicatedStorage.QuickZone.Core.State)
+local Entities = require(ReplicatedStorage.QuickZone.Core.Entities)
+local Memberships = require(ReplicatedStorage.QuickZone.Core.Memberships)
+local Registry = require(ReplicatedStorage.QuickZone.Core.Registry)
+local Routing = require(ReplicatedStorage.QuickZone.Core.Routing)
+local ZoneShapes = require(ReplicatedStorage.QuickZone.Core.ZoneShapes)
 local Zone = QuickZone.Zone
 local Group = QuickZone.Group
 local Observer = QuickZone.Observer
@@ -229,7 +232,7 @@ return function(Tiniest: Tiniest)
 				QuickZone:update(1)
 
 				Expect(fired).is(COUNT)
-				Expect(#State.observerEnteredCallbacks[observer:getId()]).is(0)
+				Expect(#(observer :: any).enteredCallbacks).is(0)
 				Expect(if elapsed < 0.05 then 'fast' else string.format('%.0f ms', elapsed * 1000)).is('fast')
 			end)
 		end)
@@ -400,7 +403,7 @@ return function(Tiniest: Tiniest)
 					zones:destroy()
 
 					Expect(table.concat(events, ' ')).is('exit')
-					Expect(next(State.zonesBeingDestroyed)).is(nil)
+					Expect(next(Memberships.zonesBeingDestroyed)).is(nil)
 				end)
 			end
 		)
@@ -500,9 +503,9 @@ return function(Tiniest: Tiniest)
 				observer:destroy()
 
 				Expect(refused).is(4)
-				Expect(State.zoneIdToZoneObj[zoneId]).is(nil)
-				Expect(State.groups[groupId]).is(nil)
-				Expect(State.observerIdToObserverObj[observerId]).is(nil)
+				Expect(Registry.zoneIdToZoneObj[zoneId]).is(nil)
+				Expect(Registry.groups[groupId]).is(nil)
+				Expect(Registry.observers[observerId]).is(nil)
 			end)
 		end)
 
@@ -550,7 +553,7 @@ return function(Tiniest: Tiniest)
 			withCleanup(function()
 				local position = Vector3.new(-43100, 0, 41000)
 				local function used(): number
-					return State.zoneSlotCount - #State.freeZoneSlots
+					return ZoneShapes.zoneSlotCount - #ZoneShapes.freeZoneSlots
 				end
 				local before = used()
 				local zoneCount = #QuickZone:getZones()
@@ -753,7 +756,7 @@ return function(Tiniest: Tiniest)
 					end
 					QuickZone:update(0)
 
-					Expect(State.dynamicTree.cost < INF).is_true()
+					Expect(ZoneShapes.dynamicTree.cost < INF).is_true()
 				end)
 			end
 		)
@@ -963,7 +966,7 @@ return function(Tiniest: Tiniest)
 					table.insert(ours, entity)
 				end
 				local entityCount = 0
-				for _ in State.entityData do
+				for _ in Entities.entityData do
 					entityCount += 1
 				end
 				Expect(check(
@@ -1363,7 +1366,7 @@ return function(Tiniest: Tiniest)
 				QuickZone:update(1)
 				QuickZone:update(1)
 
-				Expect(State.buckets[RATE][1]).is(trigger)
+				Expect(Routing.buckets[RATE][1]).is(trigger)
 				Expect(table.concat(events, ' ')).is('')
 				Expect(lowObserver:getZoneOfEntity(entity) ~= nil).is_true()
 			end)
@@ -1396,15 +1399,15 @@ return function(Tiniest: Tiniest)
 				track(Observer.new({ zones = { zone }, groups = { group }, updateRate = RATE }))
 				QuickZone:update(1)
 
-				local data = State.entityData[first]
-				Scheduler.leaveBucket(first, data)
-				Scheduler.leaveBucket(first, data)
+				local data = Entities.entityData[first]
+				Routing.leaveBucket(first, data)
+				Routing.leaveBucket(first, data)
 
-				local bucket = State.buckets[RATE]
+				local bucket = Routing.buckets[RATE]
 				Expect(data.bucketIndex).is(0)
 				Expect(#bucket).is(1)
 				Expect(bucket[1]).is(second)
-				Expect(State.entityData[second].bucketIndex).is(1)
+				Expect(Entities.entityData[second].bucketIndex).is(1)
 			end)
 		end)
 	end)
@@ -1435,7 +1438,7 @@ return function(Tiniest: Tiniest)
 							QuickZone:rebuild()
 						end
 					end)
-					local bucket = State.buckets[37.25]
+					local bucket = Routing.buckets[37.25]
 					bucket[1].Position = target
 					bucket[2].Position = position
 					for _ = 1, 3 do
@@ -1849,6 +1852,59 @@ return function(Tiniest: Tiniest)
 
 				Expect(QuickZone:getEntityOfReference(player)).is(nil)
 				Expect(QuickZone:getReferenceOfEntity(hrp)).is(hrp)
+			end)
+		end)
+	end)
+
+	Describe('Destroyed objects', function()
+		Test('Calling another method on a destroyed object says it was destroyed.', function()
+			local zone = Zone.new({ cframe = CFrame.new(-48600, 0, 41000), size = Vector3.one * 4 })
+			zone:destroy()
+
+			local ok, err = pcall(function()
+				zone:getPosition()
+			end)
+
+			Expect(ok).is(false)
+			Expect(string.find(tostring(err), 'destroyed', 1, true) ~= nil).is_true()
+		end)
+
+		Test('A managed group refuses every change and warns each time.', function()
+			withCleanup(function(track)
+				local players = track(Group.players())
+				local part = track(Util.createPart({ Position = Vector3.new(-48600, 0, 41000) }))
+				local warnings = Util.captureWarnings(function()
+					players:add(part)
+					players:addBulk({ part })
+					players:remove(player)
+					players:removeBulk({ player })
+					players:clear()
+					players:setAutoClean(true)
+				end)
+				local refused = 0
+				for _, message in warnings do
+					if string.find(message, 'Managed Group', 1, true) then
+						refused += 1
+					end
+				end
+
+				Expect(refused).is(6)
+				Expect(players:contains(part)).is(false)
+			end)
+		end)
+
+		Test('A zone without a reference syncs nothing, without warning.', function()
+			withCleanup(function(track)
+				local zone = track(Zone.new({ cframe = CFrame.new(-48600, 0, 41000), size = Vector3.one * 4 }))
+				local zones = track(Zone.fromParts({}))
+				local warnings = Util.captureWarnings(function()
+					zone:setAutoSync(true)
+					zone:sync()
+					zones:sync()
+				end)
+
+				Expect(#warnings).is(0)
+				Expect(zone:getPosition()).is(Vector3.new(-48600, 0, 41000))
 			end)
 		end)
 	end)

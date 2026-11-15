@@ -9,41 +9,28 @@ local RunService = game:GetService('RunService')
 
 local Types = require(script.Types)
 local Config = require(script.Config)
+local Entities = require(script.Core.Entities)
+local Links = require(script.Core.Links)
 local PlayerTracker = require(script.Core.PlayerTracker)
 local References = require(script.Core.References)
+local Registry = require(script.Core.Registry)
 local Scheduler = require(script.Core.Scheduler)
-local State = require(script.Core.State)
 local ZoneShapes = require(script.Core.ZoneShapes)
-local Destroyed = require(script.Utils.Destroyed)
 local Log = require(script.Utils.Log)
-local Snapshot = require(script.Utils.Snapshot)
+local WorldQueries = require(script.Classes.WorldQueries)
 
-local function isPlayer(x: any): boolean
-	return typeof(x) == 'Instance' and x:IsA('Player')
-end
+local isPlayer = References.isPlayer
 
 local entityOf = References.entityOf
 
-local leavesAtPoint = ZoneShapes.leavesAtPoint
-local leafContainsPoint = ZoneShapes.leafContainsPoint
-local containsPoint = ZoneShapes.containsPoint
+local slotObservers = Links.slotObservers
+local zoneSlotToZoneObj = Registry.zoneSlotToZoneObj
+local groups = Registry.groups
+local entityToReference = References.entityToReference
 
-local zoneAttachedObservers = State.zoneAttachedObservers
-local zoneIdToZoneObj = State.zoneIdToZoneObj
-local zoneSlotToZoneObj = State.zoneSlotToZoneObj
-local entityData = State.entityData
-local observerIdToObserverObj = State.observerIdToObserverObj
-local groups = State.groups
-local entityToGroups = State.entityToGroups
-local entityToReference = State.entityToReference
-local referenceToEntity = State.referenceToEntity
-
-local shapeCFrames = State.shapeCFrames
-local shapeExtents = State.shapeExtents
-local dynamicSlots = State.dynamicSlots
-
-local queryHits = {} :: { number }
-local spareCandidates = {} :: { { Types.InternalZone } }
+local shapeCFrames = ZoneShapes.shapeCFrames
+local shapeExtents = ZoneShapes.shapeExtents
+local dynamicSlots = ZoneShapes.dynamicSlots
 
 local debugConnection: RBXScriptConnection?
 local debugFolder: Folder?
@@ -172,7 +159,7 @@ end
 	@return QuickZone
 ]=]
 function QuickZone:rebuild(): QuickZone
-	Scheduler.rebuildTrees()
+	ZoneShapes.rebuildTrees()
 	return self
 end
 
@@ -211,18 +198,9 @@ function QuickZone:setReference(entity: Entity, reference: any?): QuickZone
 		end
 		return self
 	end
-	if isPlayer(reference) then
-		return self
+	if not isPlayer(reference) then
+		References.link(entity, reference)
 	end
-
-	if oldReference ~= nil and oldReference ~= reference and referenceToEntity[oldReference] == entity then
-		referenceToEntity[oldReference] = nil
-	end
-	entityToReference[entity] = reference
-	if reference ~= nil then
-		referenceToEntity[reference] = entity
-	end
-
 	return self
 end
 
@@ -276,7 +254,7 @@ function QuickZone:removeEntity(entity: any): QuickZone
 
 	entity = entityOf(entity)
 
-	local groupIds = entityToGroups[entity]
+	local groupIds = Entities.groupsOf(entity)
 	if not groupIds then
 		return self
 	end
@@ -296,418 +274,6 @@ function QuickZone:removeEntity(entity: any): QuickZone
 	end
 
 	return self
-end
-
---[=[
-	Returns the physical Entity associated with the reference.
-
-	@method getEntityOfReference
-	@within QuickZone
-	@param reference any
-	@return Entity?
-]=]
-function QuickZone:getEntityOfReference(reference: any): Types.Entity?
-	local entity = referenceToEntity[reference]
-	if entity then
-		return entity
-	end
-
-	entity = reference
-	if typeof(entity) == 'Instance' then
-		if
-			entity:IsA('BasePart')
-			or entity:IsA('Attachment')
-			or entity:IsA('Bone')
-			or entity:IsA('Camera')
-			or entity:IsA('Model')
-		then
-			return entity
-		end
-	elseif typeof(entity) == 'table' then
-		if entity.Position or entity.CFrame or entity.Transform or entity.WorldPosition or entity.GetPivot then
-			return entity
-		end
-	end
-
-	return nil
-end
-
---[=[
-	Returns the reference associated with the Entity.
-
-	@method getReferenceOfEntity
-	@within QuickZone
-	@param entity Entity
-	@return any
-]=]
-function QuickZone:getReferenceOfEntity(entity: any): any
-	return entityToReference[entity] or entity
-end
-
---[=[ 
-	Returns an array of all Observers currently existing.
-
-	@method getObservers
-	@within QuickZone
-	@return { Observer }
-]=]
-function QuickZone:getObservers(): { Types.Observer<any> }
-	local result = {}
-	for _, observer in observerIdToObserverObj do
-		table.insert(result, observer)
-	end
-	return (result :: any) :: { Types.Observer<any> }
-end
-
---[=[ 
-	Returns an array of all Groups (including PlayerGroups) currently 
-	registered.
-
-	@method getGroups
-	@within QuickZone
-	@return { Group }
-]=]
-function QuickZone:getGroups(): { Types.Group }
-	local result = {}
-	for _, group in groups do
-		table.insert(result, group)
-	end
-	return result
-end
-
---[=[ 
-	Returns an array containing every Zone currently registered.
-	This includes both static and dynamic zones.
-
-	@method getZones
-	@within QuickZone
-	@return { Zone }
-]=]
-function QuickZone:getZones(): { Types.Zone }
-	local result = {}
-	for _, zone in zoneIdToZoneObj do
-		table.insert(result, zone)
-	end
-	return result
-end
-
---[=[ 
-	Returns a flattened array of every entity currently 
-	being tracked across all Groups.
-
-	@method getEntities
-	@within QuickZone
-	@return { any }
-]=]
-function QuickZone:getEntities(): { any }
-	local result = {}
-	local count = 0
-
-	for entity in entityData do
-		count += 1
-		result[count] = entityToReference[entity] or entity
-	end
-
-	return result
-end
-
---[=[ 
-	Performs a spatial query to find all Zones containing the given point.
-
-	@method getZonesAtPoint
-	@within QuickZone
-	@param position Vector3 -- The world position to check.
-	@return { Zone }
-]=]
-function QuickZone:getZonesAtPoint(position: Vector3): { Zone }
-	local results = {}
-	local count = 0
-
-	local hitCount = leavesAtPoint(position, queryHits)
-	for i = 1, hitCount do
-		local slot = queryHits[i]
-		if leafContainsPoint(slot, position) then
-			local zone = zoneSlotToZoneObj[slot]
-			if zone then
-				count += 1
-				results[count] = zone
-			end
-		end
-	end
-
-	return results
-end
-
---[=[ 
-	Returns an array of all Zones the given entity is actively inside, 
-	based on its observer memberships.
-
-	@method getZonesOfEntity
-	@within QuickZone
-	@param entity any
-	@return { Zone }
-]=]
-function QuickZone:getZonesOfEntity(entity: any): { Types.Zone }
-	entity = entityOf(entity)
-	local data = entityData[entity]
-	if not data or not data.activeObserverMemberships then
-		return {}
-	end
-
-	local results = {}
-	local seenZones = {}
-
-	for _, zoneId in data.activeObserverMemberships do
-		if seenZones[zoneId] then
-			continue
-		end
-		seenZones[zoneId] = true
-
-		local zone = zoneIdToZoneObj[zoneId]
-		if zone then
-			table.insert(results, zone)
-		end
-	end
-
-	return results
-end
-
---[=[ 
-	Returns an array of all Groups that the specified entity is currently in.
-
-	@method getGroupsOfEntity
-	@within QuickZone
-	@param entity any
-	@return { Group }
-]=]
-function QuickZone:getGroupsOfEntity(entity: any): { Types.Group }
-	entity = entityOf(entity)
-	local groupIds = entityToGroups[entity]
-	if not groupIds then
-		return if isPlayer(entity) then PlayerTracker.groupsOf(entity) else {}
-	end
-
-	local results = {}
-	local count = 0
-
-	for groupId in groupIds do
-		local group = groups[groupId]
-		if group then
-			count += 1
-			results[count] = group
-		end
-	end
-
-	return results
-end
-
---[=[
-	Returns an iterator for all Groups.
-	Safe to use while groups are added and removed: those removed before the loop reaches them
-	are skipped, those added are not visited. Finishing the loop lets the next one reuse its memory.
-
-	@method iterGroups
-	@within QuickZone
-	@return () -> Group?
-]=]
-function QuickZone:iterGroups(): () -> Types.Group?
-	local nextGroup = Snapshot.keys(groups)
-	return function(): Types.Group?
-		local _, group = nextGroup()
-		return group
-	end
-end
-
---[=[
-	Returns an iterator for all Zones.
-	Safe to use while zones are added and removed: those removed before the loop reaches them
-	are skipped, those added are not visited. Finishing the loop lets the next one reuse its memory.
-
-	@method iterZones
-	@within QuickZone
-	@return () -> Zone?
-]=]
-function QuickZone:iterZones(): () -> Types.Zone?
-	local nextZone = Snapshot.keys(zoneIdToZoneObj)
-	return function(): Types.Zone?
-		local _, zone = nextZone()
-		return zone
-	end
-end
-
---[=[
-	Returns an iterator for all entities.
-	Safe to use while entities are added and removed: those removed before the loop reaches them
-	are skipped, those added are not visited. Finishing the loop lets the next one reuse its memory.
-
-	@method iterEntities
-	@within QuickZone
-	@return () -> any?
-]=]
-function QuickZone:iterEntities(): () -> any?
-	local nextEntity = Snapshot.keys(entityData)
-	return function(): any?
-		local entity = nextEntity()
-		if entity ~= nil then
-			return entityToReference[entity] or entity
-		end
-		return nil
-	end
-end
-
---[=[
-	Returns an iterator for all Observers.
-	Safe to use while observers are added and removed: those removed before the loop reaches them
-	are skipped, those added are not visited. Finishing the loop lets the next one reuse its memory.
-
-	@method iterObservers
-	@within QuickZone
-	@return () -> Observer?
-]=]
-function QuickZone:iterObservers(): () -> Types.Observer<any>?
-	local nextObserver = Snapshot.keys(observerIdToObserverObj)
-	return function(): Types.Observer<any>?
-		local _, observer = nextObserver()
-		return observer
-	end
-end
-
---[=[ 
-	Returns an iterator for all Groups that the specified entity is currently in.
-	Safe to use while groups are added and removed: those removed before the loop reaches them
-	are skipped, those added are not visited. Finishing the loop lets the next one reuse its memory.
-
-	@method iterGroupsOfEntity
-	@within QuickZone
-	@param entity any
-	@return () -> Group?
-]=]
-function QuickZone:iterGroupsOfEntity(entity: any): () -> Types.Group?
-	entity = entityOf(entity)
-
-	local groupIds = entityToGroups[entity]
-	if not groupIds then
-		local list = if isPlayer(entity) then PlayerTracker.groupsOf(entity) else {}
-		local i = 0
-		return function(): Types.Group?
-			while true do
-				i += 1
-				local group = list[i]
-				if group == nil or not Destroyed.isDead(group) then
-					return group
-				end
-			end
-		end
-	end
-
-	local nextGroupId = Snapshot.keys(groupIds)
-	return function(): Types.Group?
-		while true do
-			local groupId = nextGroupId()
-			if groupId == nil then
-				return nil
-			end
-			local group = groups[groupId]
-			if group then
-				return group
-			end
-		end
-	end
-end
-
---[=[ 
-	Returns an iterator for all unique Zones the given entity is actively inside.
-
-	@method iterZonesOfEntity
-	@within QuickZone
-	@param entity any
-	@return () -> Zone?
-]=]
-function QuickZone:iterZonesOfEntity(entity: any): () -> Types.Zone?
-	entity = entityOf(entity)
-
-	local data = entityData[entity]
-	if not data or not data.activeObserverMemberships then
-		return function()
-			return nil
-		end
-	end
-
-	local nextMembership = Snapshot.keys(data.activeObserverMemberships)
-	local seenZones: { [number]: boolean } = {}
-
-	return function(): Types.Zone?
-		while true do
-			local observerId, zoneId = nextMembership()
-			if not observerId then
-				return nil
-			end
-
-			if seenZones[zoneId :: number] then
-				continue
-			end
-
-			seenZones[zoneId] = true
-			local zone = zoneIdToZoneObj[zoneId]
-
-			if zone then
-				return zone
-			end
-		end
-	end
-end
-
---[=[
-	Returns an iterator that returns every Zone intersecting the given point.
-	Ideal for ECS queries. Safe to `break` out of early.
-
-	:::info Changes while iterating
-	The zones whose bounds hold the point are found when the iterator is created. Each is checked against
-	the point when it is reached, so zones destroyed or moved away in between are skipped, and zones that
-	arrive in between are not yielded. Finishing the loop lets the next iterator reuse its memory, so prefer
-	that in hot paths.
-	:::
-
-	@method iterZonesAtPoint
-	@within QuickZone
-	@param point Vector3
-	@return () -> Zone?
-]=]
-function QuickZone:iterZonesAtPoint(point: Vector3): () -> Types.Zone?
-	local list = table.remove(spareCandidates) or {}
-	local count = 0
-
-	local hitCount = leavesAtPoint(point, queryHits)
-	for i = 1, hitCount do
-		local zone = zoneSlotToZoneObj[queryHits[i]]
-		if zone then
-			count += 1
-			list[count] = zone
-		end
-	end
-
-	local candidates: { Types.InternalZone }? = list
-	local index = 0
-
-	return function(): Types.Zone?
-		if not candidates then
-			return nil
-		end
-
-		while index < count do
-			index += 1
-			local zone = candidates[index]
-			if not Destroyed.isDead(zone) and containsPoint(zone.slot, point) then
-				return zone
-			end
-		end
-
-		table.clear(candidates)
-		table.insert(spareCandidates, candidates)
-		candidates = nil
-
-		return nil
-	end
 end
 
 --[=[ 
@@ -752,25 +318,18 @@ function QuickZone:visualize(enabled: boolean): QuickZone
 		end
 
 		if not visual then
-			local adornment: any
-			if shape == 'Ball' then
-				adornment = Instance.new('SphereHandleAdornment')
-			elseif shape == 'Cylinder' then
-				adornment = Instance.new('CylinderHandleAdornment')
-			else
-				adornment = Instance.new('BoxHandleAdornment')
-			end
+			local className = if shape == 'Ball'
+				then 'SphereHandleAdornment'
+				elseif shape == 'Cylinder' then 'CylinderHandleAdornment'
+				else 'BoxHandleAdornment'
+			local adornment: any = Instance.new(className :: any)
 			adornment.Name = 'Zone_' .. zone:getId()
 			adornment.Adornee = workspace.Terrain
 			adornment.Transparency = Config.Debug.transparency
 			adornment.AlwaysOnTop = true
 			adornment.ZIndex = 1
 			adornment.Parent = debugFolder
-			visual = {
-				adornment = adornment,
-				shape = shape,
-				zone = zone,
-			}
+			visual = { adornment = adornment, shape = shape, zone = zone }
 			debugVisuals[slot] = visual
 		end
 		return visual
@@ -779,18 +338,13 @@ function QuickZone:visualize(enabled: boolean): QuickZone
 	local loopEvent: RBXScriptSignal<number> = RunService:IsClient() and RunService.PreRender or RunService.Heartbeat
 
 	debugConnection = loopEvent:Connect(function()
-		if not debugFolder then
-			return
-		end
-
 		for slot, cframe in shapeCFrames do
 			local visual = getOrCreateVisual(slot)
 			local box = visual.adornment
 			local halfSize = shapeExtents[slot]
 			local size = halfSize * 2
 
-			local observers = zoneAttachedObservers[slot]
-			local isActive = observers and next(observers) ~= nil
+			local isActive = slotObservers[slot] ~= nil
 			local color
 			if dynamicSlots[slot] then
 				color = isActive and Config.Debug.dynamicActive or Config.Debug.dynamicInactive
@@ -821,6 +375,10 @@ function QuickZone:visualize(enabled: boolean): QuickZone
 	end)
 
 	return self
+end
+
+for name, method in WorldQueries do
+	(QuickZone :: any)[name] = method
 end
 
 return QuickZone

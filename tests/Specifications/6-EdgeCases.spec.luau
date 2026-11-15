@@ -12,8 +12,12 @@ local withCleanup = Util.withCleanup
 local setOf = Util.setOf
 
 local QuickZone = require(ReplicatedStorage.QuickZone)
+local Config = require(ReplicatedStorage.QuickZone.Config)
 local Destroyed = require(ReplicatedStorage.QuickZone.Utils.Destroyed)
-local State = require(ReplicatedStorage.QuickZone.Core.State)
+local Entities = require(ReplicatedStorage.QuickZone.Core.Entities)
+local Links = require(ReplicatedStorage.QuickZone.Core.Links)
+local Memberships = require(ReplicatedStorage.QuickZone.Core.Memberships)
+local Registry = require(ReplicatedStorage.QuickZone.Core.Registry)
 local Zone = QuickZone.Zone
 local Group = QuickZone.Group
 local Observer = QuickZone.Observer
@@ -348,6 +352,10 @@ return function(Tiniest: Tiniest)
 				kind('table with GetPivot', pivotTable, function(p)
 					pivotTable.pivot = CFrame.new(p)
 				end)
+				local transformTable = { Transform = CFrame.new(outside) }
+				kind('table with a Transform', transformTable, function(p)
+					transformTable.Transform = CFrame.new(p)
+				end)
 
 				local entities = {}
 				for _, k in kinds do
@@ -356,6 +364,19 @@ return function(Tiniest: Tiniest)
 				local group = track(Group.new({ entities = entities, autoClean = false }))
 				local observer = track(Observer.new({ zones = { zone }, groups = { group }, safety = false }))
 				QuickZone:update(1)
+
+				local covered = {}
+				for _, k in kinds do
+					covered[Entities.entityData[k.entity].strategy] = true
+				end
+				local missing = {}
+				for name, id in Config.Strategy do
+					if not covered[id] then
+						table.insert(missing, name)
+					end
+				end
+				table.sort(missing)
+				Expect(table.concat(missing, ', ')).is('')
 
 				local results = {}
 				for _, k in kinds do
@@ -640,8 +661,8 @@ return function(Tiniest: Tiniest)
 				Expect(afterRemove).is(1)
 				Expect(exits).is(2)
 				Expect(#observer:getEntitiesInside()).is(0)
-				Expect(State.entityData[b]).is(nil)
-				Expect(State.entityData[c]).is(nil)
+				Expect(Entities.entityData[b]).is(nil)
+				Expect(Entities.entityData[c]).is(nil)
 				Expect(first:contains(a)).is_true()
 				Expect(first:contains(a2)).is_true()
 			end)
@@ -658,8 +679,8 @@ return function(Tiniest: Tiniest)
 				QuickZone:setReference(b, npc)
 				QuickZone:removeEntity(a)
 
-				Expect(State.entityData[a]).is(nil)
-				Expect(State.entityData[b]).exists()
+				Expect(Entities.entityData[a]).is(nil)
+				Expect(Entities.entityData[b]).exists()
 				Expect(#group:getEntities()).is(1)
 			end)
 		end)
@@ -789,7 +810,7 @@ return function(Tiniest: Tiniest)
 				Expect(resumed).is(6)
 				Expect(exits).is(6)
 				Expect(#observer:getEntitiesInside()).is(0)
-				Expect(State.zoneOccupants[zone.id]).is(nil)
+				Expect(Memberships.zoneOccupants[zone.id]).is(nil)
 			end)
 		end)
 
@@ -1255,6 +1276,38 @@ return function(Tiniest: Tiniest)
 			end)
 		end)
 
+		Test('A group callback that removes the entity again hides the group from later group callbacks.', function()
+			withCleanup(function(track)
+				local position = Vector3.new(-28000, 0, -27885)
+				local entity = { Position = position }
+				local zone = track(Zone.new({ cframe = CFrame.new(position), size = Vector3.one * 10 }))
+				local group = track(Group.new({ autoClean = false }))
+				local observer = track(Observer.new({ zones = { zone }, groups = { group }, safety = false }))
+				local events = {}
+				local function log(name: string): () -> ()
+					return function()
+						table.insert(events, name)
+					end
+				end
+				observer:onExit(log('exit'))
+				observer:onGroupEnter(function(entered)
+					table.insert(events, 'first enter')
+					entered:remove(entity)
+				end)
+				observer:onGroupExit(log('first exit'))
+				observer:onGroupEnter(log('second enter'))
+				observer:onGroupExit(log('second exit'))
+				observer:observeGroup(function()
+					table.insert(events, 'observe')
+					return log('observe cleanup')
+				end)
+				group:add(entity)
+				QuickZone:update(1)
+
+				Expect(table.concat(events, ', ')).is('first enter, exit')
+			end)
+		end)
+
 		Test('Groups already inside arrive when the callback is connected.', function()
 			withCleanup(function(track)
 				local position = Vector3.new(-28000, 0, -27900)
@@ -1366,7 +1419,36 @@ return function(Tiniest: Tiniest)
 
 				Expect(if ok then 'ok' else err).is('ok')
 				Expect(observer:getZoneOfEntity(other)).is(nil)
-				Expect(State.entityData[other]).is(nil)
+				Expect(Entities.entityData[other]).is(nil)
+			end)
+		end)
+
+		Test('Unsubscribing finishes when an exit callback destroys the group, also with group events.', function()
+			withCleanup(function(track)
+				local position = Vector3.new(-28000, 0, -27750)
+				local entity = { Position = position }
+				local zone = track(Zone.new({ cframe = CFrame.new(position), size = Vector3.one * 10 }))
+				local group = Group.new({ entities = { entity }, autoClean = false })
+				local observer = track(Observer.new({ zones = { zone }, groups = { group }, safety = false }))
+				QuickZone:update(1)
+				local left = {}
+				observer:onGroupExit(function(exitGroup)
+					table.insert(left, exitGroup)
+				end)
+				observer:onExit(function()
+					if not Destroyed.isDestroyed(group) then
+						group:destroy()
+					end
+				end)
+				local ok, err = pcall(function()
+					observer:unsubscribe(group)
+				end)
+
+				Expect(if ok then 'ok' else err).is('ok')
+				Expect(#left).is(1)
+				Expect(left[1]).is(group)
+				Expect(observer:getZoneOfEntity(entity)).is(nil)
+				Expect(#observer:getGroups()).is(0)
 			end)
 		end)
 
@@ -1380,7 +1462,7 @@ return function(Tiniest: Tiniest)
 
 				Expect(ok).is_true()
 				Expect(group:contains(folder)).is(false)
-				Expect(State.entityToGroups[folder]).is(nil)
+				Expect(Entities.entityData[folder]).is(nil)
 			end)
 		end)
 	end)
@@ -1489,10 +1571,10 @@ return function(Tiniest: Tiniest)
 
 				Expect(table.concat(refused, ', ')).is('deadGroup, deadZone, group, zone')
 				Expect(#QuickZone:getObservers()).is(before + 1)
-				Expect(#(State.zoneAttachedObservers[zone.slot] or {})).is(0)
+				Expect(#(Links.slotObservers[zone.slot] or {})).is(0)
 				Expect(subscribeDead).is(false)
 				Expect(attachDead).is(false)
-				Expect(State.groupToObservers[deadGroupId]).is(nil)
+				Expect(Registry.groups[deadGroupId]).is(nil)
 			end)
 		end)
 
@@ -1542,7 +1624,7 @@ return function(Tiniest: Tiniest)
 				)
 				Expect(observer:getPriority()).is(0)
 				Expect(#observer:getGroups()).is(0)
-				Expect((State.groupToObservers[zone:getId()] or {})[observer:getId()]).is(nil)
+				Expect(Links.subscribes(observer:getId(), zone:getId())).is(false)
 			end)
 		end)
 	end)
@@ -1613,7 +1695,7 @@ return function(Tiniest: Tiniest)
 
 				Expect(cleared:contains(player)).is(false)
 				Expect(removed:contains(player)).is(false)
-				Expect(State.groups[destroyedId]).is(nil)
+				Expect(Registry.groups[destroyedId]).is(nil)
 			end)
 		end)
 	end)

@@ -1,22 +1,25 @@
 --!strict
 
-local State = require(script.Parent.State)
+local Entities = require(script.Parent.Entities)
+local Registry = require(script.Parent.Registry)
 local Types = require(script.Parent.Parent.Types)
 
-type CallbackLists = { [number]: { any } }
+type CallbackList = { any }
 
-local entityData = State.entityData
-local enteredLists = State.observerEnteredCallbacks
-local zoneIdToZoneObj = State.zoneIdToZoneObj
+local entityData = Entities.entityData
+local observers = Registry.observers
+local zoneIdToZoneObj = Registry.zoneIdToZoneObj
+
+local Callbacks = {}
 
 local firing = 0
-local blanked = {} :: { [{ any }]: true }
+local blanked = {} :: { [CallbackList]: true }
 
 local function withTraceback(err: any): string
 	return debug.traceback(tostring(err), 2)
 end
 
-local function compact(list: { any })
+local function compact(list: CallbackList)
 	local count = 0
 	for _, callback in list do
 		if callback then
@@ -29,10 +32,7 @@ local function compact(list: { any })
 	end
 end
 
-local Callbacks = {}
-
-function Callbacks.connect(lists: CallbackLists, key: number, callback: (any, Types.Zone, Types.Entity) -> ()): () -> ()
-	local list = lists[key] :: { any }
+function Callbacks.connect(list: CallbackList, callback: Types.ObserverCallback): () -> ()
 	table.insert(list, callback)
 
 	return function()
@@ -49,19 +49,14 @@ function Callbacks.connect(lists: CallbackLists, key: number, callback: (any, Ty
 end
 
 function Callbacks.fire(
-	lists: CallbackLists,
-	key: number,
+	callbacks: CallbackList,
+	observerId: number,
 	reference: any,
 	zone: Types.Zone,
 	entity: any,
 	safety: boolean,
 	zoneId: number?
 )
-	local callbacks = lists[key]
-	if not callbacks then
-		return
-	end
-
 	firing += 1
 
 	for i = 1, #callbacks do
@@ -72,9 +67,10 @@ function Callbacks.fire(
 
 		if i > 1 then
 			local data = entityData[entity]
-			local now = if data then data.activeObserverMemberships[key] else nil
+			local now = if data then data.activeObserverMemberships[observerId] else nil
 			if now ~= zoneId then
-				if now == nil or lists ~= enteredLists then
+				local observer = observers[observerId]
+				if now == nil or not observer or callbacks ~= observer.enteredCallbacks then
 					break
 				end
 				zoneId = now

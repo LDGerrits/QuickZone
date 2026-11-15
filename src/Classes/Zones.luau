@@ -8,24 +8,23 @@
 	attached and detached accordingly.
 ]=]
 
-local State = require(script.Parent.Parent.Core.State)
+local Wiring = require(script.Parent.Parent.Core.Wiring)
 local Types = require(script.Parent.Parent.Types)
 local Destroyed = require(script.Parent.Parent.Utils.Destroyed)
 local Snapshot = require(script.Parent.Parent.Utils.Snapshot)
+local SyncMode = require(script.Parent.Parent.Utils.SyncMode)
 
 local Zones = {}
 Zones.__index = Zones
 
 function Zones.new(config: { isDynamic: boolean?, autoSync: boolean?, metadata: any? }?): Types.Zones
-	local isDynamic = if config and config.isDynamic ~= nil then config.isDynamic else false
-	local metadata = if config then config.metadata else nil
-	local autoSync = if config and config.autoSync ~= nil then config.autoSync else false
+	local isDynamic = if config then not not config.isDynamic else false
+	local autoSync = if config then not not config.autoSync else false
 
 	local self: Types.InternalZones = setmetatable({
 		phase = 'alive',
-		dynamic = not not (isDynamic or autoSync),
-		metadata = metadata,
-		autoSync = not not autoSync,
+		syncMode = SyncMode.of(isDynamic, autoSync),
+		metadata = if config then config.metadata else nil,
 		zones = {} :: { [Types.Zone]: boolean },
 		observers = {} :: { [Types.Observer<any>]: boolean },
 		onDestroyObserverCleanups = {} :: { [Types.Observer<any>]: () -> () },
@@ -36,13 +35,27 @@ function Zones.new(config: { isDynamic: boolean?, autoSync: boolean?, metadata: 
 end
 
 function Zones.attach(self: Types.InternalZones, observer: any): Types.Zones
+	if not Destroyed.isDead(observer) then
+		observer:attach(self)
+	end
+	return self
+end
+
+function Zones.detach(self: Types.InternalZones, observer: any): Types.Zones
+	if not Destroyed.isDead(observer) then
+		observer:detach(self)
+	end
+	return self
+end
+
+function Zones._attachObserver(self: Types.InternalZones, observer: any): Types.Zones
 	if Destroyed.isDestroyed(self) or self.observers[observer] then
 		return self
 	end
 	self.observers[observer] = true
 
 	self.onDestroyObserverCleanups[observer] = observer:onDestroy(function()
-		self:detach(observer)
+		self:_detachObserver(observer)
 	end)
 
 	for zone, _ in self.zones do
@@ -52,17 +65,14 @@ function Zones.attach(self: Types.InternalZones, observer: any): Types.Zones
 	return self
 end
 
-function Zones.detach(self: Types.InternalZones, observer: any): Types.Zones
+function Zones._detachObserver(self: Types.InternalZones, observer: any): Types.Zones
 	if not self.observers[observer] then
 		return self
 	end
 	self.observers[observer] = nil
 
-	local cleanup = self.onDestroyObserverCleanups[observer]
-	if cleanup then
-		cleanup()
-		self.onDestroyObserverCleanups[observer] = nil
-	end
+	self.onDestroyObserverCleanups[observer]()
+	self.onDestroyObserverCleanups[observer] = nil
 
 	for zone, _ in self.zones do
 		observer:detach(zone)
@@ -82,9 +92,7 @@ end
 ]=]
 function Zones.sync(self: Types.InternalZones): Types.Zones
 	for zone, _ in self.zones do
-		if zone:getReference() then
-			zone:sync()
-		end
+		zone:sync()
 	end
 	return self
 end
@@ -112,7 +120,7 @@ end
 	@return boolean
 ]=]
 function Zones.isDynamic(self: Types.InternalZones): boolean
-	return self.dynamic
+	return self.syncMode ~= 'static'
 end
 
 --[=[ 
@@ -144,10 +152,7 @@ end
 ]=]
 function Zones.setAutoSync(self: Types.InternalZones, autoSync: boolean): Types.Zones
 	autoSync = not not autoSync
-	self.autoSync = autoSync
-	if autoSync then
-		self.dynamic = true
-	end
+	self.syncMode = SyncMode.withAutoSync(self.syncMode, autoSync)
 
 	for zone, _ in self.zones do
 		zone:setAutoSync(autoSync)
@@ -171,10 +176,7 @@ end
 ]=]
 function Zones.setDynamic(self: Types.InternalZones, isDynamic: boolean): Types.Zones
 	isDynamic = not not isDynamic
-	self.dynamic = isDynamic
-	if not isDynamic then
-		self.autoSync = false
-	end
+	self.syncMode = SyncMode.withDynamic(self.syncMode, isDynamic)
 
 	for zone, _ in self.zones do
 		zone:setDynamic(isDynamic)
@@ -294,12 +296,11 @@ end
 	@param callback () -> ()
 	@return () -> () -- Disconnect function
 ]=]
-function Zones.onDestroy(self: Types.InternalZones, callback: () -> ()): () -> ()
-	return Destroyed.connect(self, callback)
-end
+Zones.onDestroy = Destroyed.connect
 
 --[=[ 
 	Cleans up the zones, removes them from the LBVH tree, and detaches all observers.
+	Destroying it again does nothing. Its other methods raise an error once it is destroyed.
 
 	:::caution Rebuild Request
 	Requests a rebuild of corresponding tree (batched per frame).
@@ -316,24 +317,21 @@ function Zones.destroy(self: Types.InternalZones)
 
 	local zoneIds = {}
 	for zone in self.zones do
-		local id = zone:getId()
-		table.insert(zoneIds, id)
-		State.zonesBeingDestroyed[id] = true
+		table.insert(zoneIds, zone:getId())
 	end
 
-	Destroyed.fireCallbacks(self.onDestroyCallbacks)
+	Wiring.destroyZones(zoneIds, function()
+		Destroyed.fireCallbacks(self.onDestroyCallbacks)
 
-	for _, cleanup in self.onDestroyObserverCleanups do
-		cleanup()
-	end
+		for _, cleanup in self.onDestroyObserverCleanups do
+			cleanup()
+		end
 
-	for zone, cleanup in self.onDestroyZoneCleanups do
-		cleanup()
-		zone:destroy()
-	end
-	for _, id in zoneIds do
-		State.zonesBeingDestroyed[id] = nil
-	end
+		for zone, cleanup in self.onDestroyZoneCleanups do
+			cleanup()
+			zone:destroy()
+		end
+	end)
 
 	table.clear(self.zones)
 	table.clear(self.observers)
@@ -352,8 +350,8 @@ function Zones.add(self: Types.InternalZones, zone: Types.Zone)
 		zone:setMetadata(self.metadata)
 	end
 
-	zone:setDynamic(self.dynamic)
-	zone:setAutoSync(self.autoSync)
+	zone:setDynamic(self.syncMode ~= 'static')
+	zone:setAutoSync(self.syncMode == 'synced')
 
 	self.zones[zone] = true
 
@@ -372,11 +370,8 @@ function Zones.remove(self: Types.InternalZones, zone: Types.Zone)
 	end
 	self.zones[zone] = nil
 
-	local cleanup = self.onDestroyZoneCleanups[zone]
-	if cleanup then
-		cleanup()
-		self.onDestroyZoneCleanups[zone] = nil
-	end
+	self.onDestroyZoneCleanups[zone]()
+	self.onDestroyZoneCleanups[zone] = nil
 
 	for observer, _ in self.observers do
 		observer:detach(zone)

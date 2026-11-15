@@ -10,22 +10,14 @@ local CORNER_WEDGE_SHAPE_VALUE = Enum.PartType.CornerWedge.Value
 local MESH_SHAPE_VALUE = -1 -- Meshes have no Enum.PartType equivalent
 local MESH_TOLERANCE_SQ = 1e-2 * 1e-2 -- 0.01 studs to account for float error up to 50k studs
 
-local MORTON_SHIFT16_MASK = 0xFF0000FF
-local MORTON_SHIFT8_MASK = 0xF00F00F
-local MORTON_SHIFT4_MASK = 0x30C30C3
-local MORTON_SHIFT2_MASK = 0x9249249
+local MORTON_STEPS = { { 16, 0xFF0000FF }, { 8, 0xF00F00F }, { 4, 0x30C30C3 }, { 2, 0x9249249 } }
 
 local expandLUT = table.create(1024) :: { number }
 for i = 0, 1023 do
 	local value = i
-	value = bit32.bor(bit32.lshift(value, 16), value)
-	value = bit32.band(value, MORTON_SHIFT16_MASK)
-	value = bit32.bor(bit32.lshift(value, 8), value)
-	value = bit32.band(value, MORTON_SHIFT8_MASK)
-	value = bit32.bor(bit32.lshift(value, 4), value)
-	value = bit32.band(value, MORTON_SHIFT4_MASK)
-	value = bit32.bor(bit32.lshift(value, 2), value)
-	value = bit32.band(value, MORTON_SHIFT2_MASK)
+	for _, step in MORTON_STEPS do
+		value = bit32.band(bit32.bor(bit32.lshift(value, step[1]), value), step[2])
+	end
 	expandLUT[i + 1] = value
 end
 
@@ -35,11 +27,12 @@ end
 
 local Geometry = {}
 
+Geometry.BLOCK_SHAPE_VALUE = BLOCK_SHAPE_VALUE
+Geometry.BALL_SHAPE_VALUE = BALL_SHAPE_VALUE
+Geometry.CYLINDER_SHAPE_VALUE = CYLINDER_SHAPE_VALUE
+Geometry.WEDGE_SHAPE_VALUE = WEDGE_SHAPE_VALUE
+Geometry.CORNER_WEDGE_SHAPE_VALUE = CORNER_WEDGE_SHAPE_VALUE
 Geometry.MESH_SHAPE_VALUE = MESH_SHAPE_VALUE
-
-function Geometry.unionBounds(minA: Vector3, maxA: Vector3, minB: Vector3, maxB: Vector3): (Vector3, Vector3)
-	return vector.min(minA, minB), vector.max(maxA, maxB)
-end
 
 local function reach(direction: number, half: number): number
 	return if direction == 0 then 0 else math.abs(direction) * half
@@ -56,7 +49,9 @@ function Geometry.getBounds(
 	local y = math.abs(right.Y) * halfSize.X + math.abs(up.Y) * halfSize.Y + math.abs(back.Y) * halfSize.Z
 	local z = math.abs(right.Z) * halfSize.X + math.abs(up.Z) * halfSize.Y + math.abs(back.Z) * halfSize.Z
 
-	if x ~= x or y ~= y or z ~= z then
+	-- An infinite size, as for a kill plane, multiplies a zero component into NaN
+	local hasNaN = x ~= x or y ~= y or z ~= z
+	if hasNaN then
 		x = reach(right.X, halfSize.X) + reach(up.X, halfSize.Y) + reach(back.X, halfSize.Z)
 		y = reach(right.Y, halfSize.X) + reach(up.Y, halfSize.Y) + reach(back.Y, halfSize.Z)
 		z = reach(right.Z, halfSize.X) + reach(up.Z, halfSize.Y) + reach(back.Z, halfSize.Z)
@@ -104,6 +99,7 @@ function Geometry.isPointInShape(
 		local localPoint = vector.abs(toObjectSpace(point, position, right, up, back))
 		return vector.min(localPoint, halfSize) == localPoint
 	elseif shapeType == CYLINDER_SHAPE_VALUE then
+		-- Axis along X; no multiply by the length, which is NaN when infinite
 		local localPoint = toObjectSpace(point, position, right, up, back)
 		local radius = halfSize.Y
 		return math.abs(localPoint.X) <= halfSize.X

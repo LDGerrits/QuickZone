@@ -7,258 +7,18 @@
 	groups enter or exit any zones associated with the observer.
 ]=]
 
-local Players = game:GetService('Players')
-local RunService = game:GetService('RunService')
-
-local Callbacks = require(script.Parent.Parent.Core.Callbacks)
 local Config = require(script.Parent.Parent.Config)
-local Memberships = require(script.Parent.Parent.Core.Memberships)
-local References = require(script.Parent.Parent.Core.References)
-local Scheduler = require(script.Parent.Parent.Core.Scheduler)
-local State = require(script.Parent.Parent.Core.State)
+local Registry = require(script.Parent.Parent.Core.Registry)
+local Wiring = require(script.Parent.Parent.Core.Wiring)
 local Types = require(script.Parent.Parent.Types)
 local Destroyed = require(script.Parent.Parent.Utils.Destroyed)
 local Log = require(script.Parent.Parent.Utils.Log)
-local Snapshot = require(script.Parent.Parent.Utils.Snapshot)
-local Zone = require(script.Parent.Zone)
+local Checks = require(script.Parent.Checks)
+local ObserverEvents = require(script.Parent.ObserverEvents)
+local ObserverQueries = require(script.Parent.ObserverQueries)
 local Zones = require(script.Parent.Zones)
-local ZoneShapes = require(script.Parent.Parent.Core.ZoneShapes)
 
-local leavesAtPoint = ZoneShapes.leavesAtPoint
-local leafContainsPoint = ZoneShapes.leafContainsPoint
-
-local hasAttachedMap = {} :: { [number]: boolean }
-local hasSubscribedMap = {} :: { [number]: boolean }
-
-local zoneAttachedObservers = State.zoneAttachedObservers
-
-local queryHits = {} :: { number }
-
-local IS_CLIENT = RunService:IsClient()
-
-local function isPlayer(x: any): boolean
-	return typeof(x) == 'Instance' and x:IsA('Player')
-end
-
-local function updateAllEntitiesForObserver(observerId: number)
-	for groupId, observers in State.groupToObservers do
-		if not observers[observerId] then
-			continue
-		end
-
-		local group = State.groups[groupId]
-		if not group then
-			continue
-		end
-
-		for _, entity in group.entities do
-			Scheduler.reroute(entity)
-		end
-	end
-end
-
-local function disconnectObserverFromGroup(observerId: number, group: Types.InternalGroup)
-	for _, entity in table.clone(group.entities) do
-		local data = State.entityData[entity]
-		if not data then
-			continue
-		end
-
-		Scheduler.recheck(entity)
-
-		if State.observerEnabled[observerId] and Memberships.isSubscribed(entity, observerId) then
-			continue
-		end
-
-		Memberships.exit(observerId, entity, data)
-	end
-end
-
-local function trackGroups(
-	self: Types.InternalObserver,
-	onArrive: (groupId: number, group: Types.Group, zone: Types.Zone, entity: Types.Entity) -> (),
-	onLeave: (groupId: number, group: Types.Group, zone: Types.Zone, entity: Types.Entity) -> ()
-): () -> ()
-	local observerId = self.id
-	local present = {} :: { [number]: { [Types.Entity]: true } }
-	local counted = {} :: { [Types.Entity]: { [number]: true } }
-	local lastZones = {} :: { [Types.Entity]: Types.Zone }
-	local disconnected = false
-
-	local function counts(entity: Types.Entity, groupId: number): boolean
-		local data = State.entityData[entity]
-		local groups = State.entityToGroups[entity]
-		local observers = State.groupToObservers[groupId]
-		return data ~= nil
-			and data.activeObserverMemberships[observerId] ~= nil
-			and groups ~= nil
-			and groups[groupId] == true
-			and observers ~= nil
-			and observers[observerId] == true
-	end
-
-	local function reconcile(entity: Types.Entity, zone: Types.Zone?)
-		local data = State.entityData[entity]
-		local zoneId = data and data.activeObserverMemberships[observerId]
-		local current = if zoneId then State.zoneIdToZoneObj[zoneId] else zone
-		if current and counted[entity] then
-			lastZones[entity] = current
-		end
-
-		local leaving: { number }? = nil
-		local arriving: { number }? = nil
-		local have = counted[entity]
-		if have then
-			for groupId in have do
-				if not counts(entity, groupId) then
-					leaving = leaving or {}
-					table.insert(leaving :: { number }, groupId)
-				end
-			end
-		end
-		for groupId in State.entityToGroups[entity] or {} do
-			if not (have and have[groupId]) and counts(entity, groupId) then
-				arriving = arriving or {}
-				table.insert(arriving :: { number }, groupId)
-			end
-		end
-
-		for _, groupId in leaving or {} do
-			local now = counted[entity]
-			if disconnected or not (now and now[groupId]) or counts(entity, groupId) then
-				continue
-			end
-			now[groupId] = nil
-			if next(now) == nil then
-				counted[entity] = nil
-				lastZones[entity] = nil
-			end
-			local members = present[groupId]
-			members[entity] = nil
-			if next(members) == nil then
-				present[groupId] = nil
-				local group = State.groups[groupId]
-				if group then
-					onLeave(groupId, group, current :: Types.Zone, entity)
-				end
-			end
-		end
-
-		for _, groupId in arriving or {} do
-			local now = counted[entity]
-			if disconnected or (now and now[groupId]) or not counts(entity, groupId) then
-				continue
-			end
-			if not now then
-				now = {}
-				counted[entity] = now
-				lastZones[entity] = current :: Types.Zone
-			end
-			(now :: { [number]: true })[groupId] = true
-			local members = present[groupId]
-			if members then
-				members[entity] = true
-			else
-				present[groupId] = { [entity] = true }
-				onArrive(groupId, State.groups[groupId], current :: Types.Zone, entity)
-			end
-		end
-	end
-
-	local function onEvent(_, zone: Types.Zone, entity: Types.Entity)
-		if not disconnected then
-			reconcile(entity, zone)
-		end
-	end
-	local disconnectEnter = self:onEnter(onEvent)
-	local disconnectTransition = self:onTransition(onEvent)
-	local disconnectExit = self:onExit(onEvent)
-
-	local function dropGroup(groupId: number)
-		local members = present[groupId]
-		if not members then
-			return
-		end
-		present[groupId] = nil
-		local last, zone
-		for entity in members do
-			last = entity
-			zone = lastZones[entity]
-			local have = counted[entity]
-			if have then
-				have[groupId] = nil
-				if next(have) == nil then
-					counted[entity] = nil
-					lastZones[entity] = nil
-				end
-			end
-		end
-		local group = State.groups[groupId]
-		if group then
-			onLeave(groupId, group, zone, last)
-		end
-	end
-
-	local function track(entity: Types.Entity?, destroyedGroupId: number?)
-		if disconnected then
-			return
-		elseif destroyedGroupId then
-			dropGroup(destroyedGroupId)
-		else
-			reconcile(entity, nil)
-		end
-	end
-	local trackers = State.observerGroupTrackers[observerId]
-	local updated = if trackers then table.clone(trackers) else {}
-	table.insert(updated, track)
-	State.observerGroupTrackers[observerId] = updated
-
-	local inside = {}
-	for entity in State.observerTrackingEntities[observerId] or {} do
-		table.insert(inside, entity)
-	end
-	for _, entity in inside do
-		reconcile(entity, nil)
-	end
-
-	return function()
-		disconnected = true
-		disconnectEnter()
-		disconnectTransition()
-		disconnectExit()
-		local current = State.observerGroupTrackers[observerId]
-		local idx = current and table.find(current, track)
-		if idx then
-			local remaining = table.clone(current :: { (any) -> () })
-			table.remove(remaining, idx)
-			State.observerGroupTrackers[observerId] = if #remaining > 0 then remaining else nil
-		end
-	end
-end
-
-local function iterTracked(
-	observerId: number,
-	zoneIds: { [number]: true }?,
-	playersOnly: boolean
-): () -> (any?, Types.Zone?)
-	local nextEntity = Snapshot.keys(State.observerTrackingEntities[observerId] or {})
-	return function()
-		while true do
-			local entity, zoneId = nextEntity()
-			if entity == nil then
-				return nil, nil
-			elseif zoneIds and not zoneIds[zoneId :: number] then
-				continue
-			end
-
-			local ref = State.entityToReference[entity] or entity
-			if playersOnly and not isPlayer(ref) then
-				continue
-			end
-			return ref, State.zoneIdToZoneObj[zoneId :: number]
-		end
-	end
-end
+local checkZone = Checks.checkZone
 
 local function checkPriority(p: any): number
 	if type(p) ~= 'number' or p ~= p then
@@ -282,45 +42,15 @@ local function checkPrecision(n: any): number
 end
 
 local function checkGroup(group: any)
-	if type(group) ~= 'table' or type(group.id) ~= 'number' or type(group.entities) ~= 'table' then
+	local isGroup = type(group) == 'table'
+		and type(group.id) == 'number'
+		and (Registry.groups[group.id] == group or Destroyed.isDestroyed(group))
+	if not isGroup then
 		Log.fatal('Expected a Group, got %s.', nil, tostring(group))
 	end
 	if Destroyed.isDestroyed(group) then
 		Log.fatal('Group %d is destroyed.', nil, group.id)
 	end
-end
-
-local function checkCallback(callback: any)
-	if type(callback) ~= 'function' then
-		Log.fatal('Expected a callback function, got %s.', nil, typeof(callback))
-	end
-end
-
-local function isZone(zone: any): boolean
-	local class = getmetatable(zone)
-	return type(zone) == 'table' and (class == Zone or class == Zones)
-end
-
-local function checkZone(zone: any)
-	if not isZone(zone) then
-		Log.fatal('Expected a live Zone or Zones, got %s.', nil, tostring(zone))
-	end
-end
-
-local function zoneIdsOf(zone: any): { [number]: true }
-	local ids = {}
-	if Destroyed.isDead(zone) then
-		return ids
-	end
-	checkZone(zone)
-	if getmetatable(zone) == Zones then
-		for _, inner in zone:getZones() do
-			ids[inner:getId()] = true
-		end
-	else
-		ids[zone:getId()] = true
-	end
-	return ids
 end
 
 local Observer = {}
@@ -382,48 +112,40 @@ function Observer.new<T>(config: {
 		checkGroup(group)
 	end
 
-	local id = State.nextObserverId
-	State.nextObserverId += 1
+	local id = Registry.nextObserverId
+	Registry.nextObserverId += 1
 
 	local self: Types.InternalObserver<T> = setmetatable({
 		id = id,
 		phase = 'alive',
+		priority = priority,
+		updateRate = updateRate,
+		precisionSq = precision ^ 2,
+		enabled = if config and config.enabled ~= nil then not not config.enabled else true,
+		safety = if config and config.safety ~= nil then not not config.safety else Config.Observer.safety,
+		staticZoneCount = 0,
+		dynamicZoneCount = 0,
+		tracked = {},
+		enteredCallbacks = {},
+		exitedCallbacks = {},
+		transitionedCallbacks = {},
+		hasAttached = false,
+		hasSubscribed = false,
 	}, Observer) :: any
 
-	State.observerPriorityMap[id] = priority
-	State.observerUpdateRate[id] = updateRate
-	State.observerPrecisionSq[id] = precision ^ 2
+	Wiring.addObserver(self)
 
-	State.observerEnteredCallbacks[id] = {}
-	State.observerExitedCallbacks[id] = {}
-	State.observerTransitionedCallbacks[id] = {}
-	State.observerTrackingEntities[id] = {}
-	State.observerIdToObserverObj[id] = self
-	State.observerEnabled[id] = if config and config.enabled ~= nil then not not config.enabled else true
-	State.observerSafety[id] = if config and config.safety ~= nil then not not config.safety else Config.Observer.safety
-	State.observerStaticCount[id] = 0
-	State.observerDynamicCount[id] = 0
-
-	hasAttachedMap[id] = false
-	hasSubscribedMap[id] = false
-
-	if config and config.zones then
-		for _, zone in config.zones do
-			self:attach(zone)
-		end
+	local zones = config and config.zones
+	local groups = config and config.groups
+	for _, zone in (zones or {}) :: { any } do
+		self:attach(zone)
+	end
+	for _, group in (groups or {}) :: { any } do
+		self:subscribe(group)
 	end
 
-	if config and config.groups then
-		for _, group in config.groups do
-			self:subscribe(group)
-		end
-	end
-
-	local explicitlyPassedZones = config and config.zones ~= nil
-	local explicitlyPassedGroups = config and config.groups ~= nil
-
-	local missingZones = not explicitlyPassedZones and not hasAttachedMap[id]
-	local missingGroups = not explicitlyPassedGroups and not hasSubscribedMap[id]
+	local missingZones = zones == nil
+	local missingGroups = groups == nil
 
 	if missingZones or missingGroups then
 		local creationTrace = debug.traceback('', 2)
@@ -433,10 +155,10 @@ function Observer.new<T>(config: {
 				return
 			end
 
-			if missingZones and not hasAttachedMap[id] then
+			if missingZones and not self.hasAttached then
 				Log.warn('Observer %d has no attached zones. It will not detect spatial queries.', creationTrace, id)
 			end
-			if missingGroups and not hasSubscribedMap[id] then
+			if missingGroups and not self.hasSubscribed then
 				Log.warn('Observer %d has no subscribed groups. It will not track any entities.', creationTrace, id)
 			end
 		end)
@@ -464,24 +186,9 @@ function Observer.subscribe(self: Types.InternalObserver, group: Types.InternalG
 	if Destroyed.isDestroyed(self) then
 		return self
 	end
-	hasSubscribedMap[self.id] = true
+	self.hasSubscribed = true
 
-	local groupId = group.id
-	if not State.groupToObservers[groupId] then
-		State.groupToObservers[groupId] = {}
-	end
-	State.groupToObservers[groupId][self.id] = true
-
-	for _, entity in group.entities do
-		Scheduler.recheck(entity)
-	end
-
-	if State.observerGroupTrackers[self.id] then
-		for _, entity in table.clone(group.entities) do
-			Memberships.groupsChanged(entity, self.id)
-		end
-	end
-
+	Wiring.subscribe(self.id, group.id)
 	return self
 end
 
@@ -499,20 +206,8 @@ function Observer.unsubscribe(self: Types.InternalObserver, group: Types.Interna
 		return self
 	end
 	checkGroup(group)
-	local groupId = group.id
 
-	if State.groupToObservers[groupId] then
-		State.groupToObservers[groupId][self.id] = nil
-	end
-
-	disconnectObserverFromGroup(self.id, group)
-
-	if State.observerGroupTrackers[self.id] then
-		for _, entity in table.clone(group.entities) do
-			Memberships.groupsChanged(entity, self.id)
-		end
-	end
-
+	Wiring.unsubscribe(self.id, group.id)
 	return self
 end
 
@@ -538,8 +233,13 @@ function Observer.attach(self: Types.InternalObserver, zone: any)
 	if Destroyed.isDestroyed(self) then
 		return self
 	end
-	hasAttachedMap[self.id] = true
-	zone:attach(self)
+	self.hasAttached = true
+
+	if getmetatable(zone) == Zones then
+		zone:_attachObserver(self)
+	elseif not Destroyed.isDestroyed(zone) then
+		Wiring.attach(zone.slot, self.id)
+	end
 	return self
 end
 
@@ -558,473 +258,13 @@ function Observer.detach(self: Types.InternalObserver, zone: any)
 		return self
 	end
 	checkZone(zone)
-	zone:detach(self)
+
+	if getmetatable(zone) == Zones then
+		zone:_detachObserver(self)
+	else
+		Wiring.detach(zone.slot, self.id)
+	end
 	return self
-end
-
---[=[ 
-	Observes entities entering and exiting the zone. 
-	The callback executes on entry and expects a function to be returned, 
-	which is executed on exit.
-
-	```lua
-	observer:observe(function(entity, zone)
-		print("Entered", entity)
-		local highlight = Instance.new("Highlight", entity)
-
-		-- Return cleanup function
-		return function()
-			print("Exited", entity)
-			highlight:Destroy()
-		end
-	end)
-	```
-
-	@method observe
-	@within Observer
-	@param callback (entity: any, zone: Zone, physicalEntity: Entity) -> (() -> ())?
-	@return () -> () -- Disconnect function
-]=]
-function Observer.observe(
-	self: Types.InternalObserver,
-	callback: (any, Types.Zone, Types.Entity) -> (() -> ())?
-): () -> ()
-	checkCallback(callback)
-	local cleanups = {} :: { [Types.Entity]: () -> () }
-	local activeIds = {} :: { [Types.Entity]: number }
-	local nextId = 0
-
-	local cleanupEnter = self:onEnter(function(reference, zone, entity: any)
-		nextId += 1
-		local observerId = nextId
-		activeIds[entity] = observerId
-
-		local cleanup = callback(reference, zone, entity)
-
-		if activeIds[entity] ~= observerId then
-			if type(cleanup) == 'function' then
-				cleanup()
-			end
-			return
-		end
-
-		if type(cleanup) == 'function' then
-			cleanups[entity] = cleanup
-		end
-	end)
-
-	local cleanupExit = self:onExit(function(_, _, entity: any)
-		activeIds[entity] = nil
-
-		local cleanup = cleanups[entity]
-		if cleanup then
-			cleanups[entity] = nil
-			cleanup()
-		end
-	end)
-
-	local function disconnect()
-		cleanupEnter()
-		cleanupExit()
-
-		table.clear(activeIds)
-
-		for entity, cleanup in cleanups do
-			cleanups[entity] = nil
-			task.spawn(cleanup)
-		end
-	end
-
-	local disconnectDestroy = self:onDestroy(disconnect)
-
-	return function()
-		disconnectDestroy()
-		disconnect()
-	end
-end
-
---[=[ 
-	Fires when any entity from a subscribed group enters a zone attached to this observer.
-
-	```lua
-	local disconnect = observer:onEnter(function(entity, zone)
-		print(entity.Name .. ' entered ' .. zone.id)
-	end)
-	```
-
-	@tag Event
-	@method onEnter
-	@within Observer
-	@param callback (entity: any, zone: Zone, physicalEntity: Entity) -> ()
-	@return () -> () -- Disconnect function
-]=]
-function Observer.onEnter(self: Types.InternalObserver, callback: (any, Types.Zone, Types.Entity) -> ()): () -> ()
-	checkCallback(callback)
-	return Callbacks.connect(State.observerEnteredCallbacks, self.id, callback)
-end
-
---[=[ 
-	Fires when an entity exits all zones attached to this observer.
-
-	@tag Event
-	@method onExit
-	@within Observer
-	@param callback (entity: any, zone: Zone, physicalEntity: Entity) -> ()
-	@return () -> () -- Disconnect function
-]=]
-function Observer.onExit(self: Types.InternalObserver, callback: (any, Types.Zone, Types.Entity) -> ()): () -> ()
-	checkCallback(callback)
-	return Callbacks.connect(State.observerExitedCallbacks, self.id, callback)
-end
-
---[=[
-	Observes players entering and exiting the zone.
-	
-	```lua
-	observer:observePlayer(function(player, zone)
-		print(player.Name .. " entered!")
-		
-		-- Return cleanup (optional)
-		return function()
-			print(player.Name .. " left!")
-		end
-	end)
-	```
-
-	@method observePlayer
-	@within Observer
-	@param callback (player: Player, zone: Zone, physicalEntity: Entity) -> (() -> ())?
-	@return () -> () -- Disconnect function
-]=]
-function Observer.observePlayer(
-	self: Types.InternalObserver,
-	callback: (Player, Types.Zone, Types.Entity) -> (() -> ())?
-): () -> ()
-	checkCallback(callback)
-	return self:observe(function(reference, zone, entity)
-		if isPlayer(reference) then
-			return callback(reference, zone, entity)
-		end
-		return nil
-	end)
-end
-
---[=[ 
-	Specialized event for Player entities.
-
-	```lua
-	observer:onPlayerEnter(function(player, zone)
-		print(player.Name .. " entered safe zone " .. zone:getId())
-		
-		-- Play a sound
-		local sound = workspace.Sounds.SafeZoneEnter:Clone()
-		sound.Parent = player.Character.PrimaryPart
-		sound:Play()
-		game.Debris:AddItem(sound, 2)
-	end)
-	```
-
-	@tag Event
-	@method onPlayerEnter
-	@within Observer
-	@param callback (player: Player, zone: Zone, physicalEntity: Entity) -> ()
-	@return () -> () -- Disconnect function
-]=]
-function Observer.onPlayerEnter(
-	self: Types.InternalObserver,
-	callback: (Player, Types.Zone, Types.Entity) -> ()
-): () -> ()
-	checkCallback(callback)
-	return self:onEnter(function(reference, zone, entity: any)
-		if isPlayer(reference) then
-			callback(reference, zone, entity)
-		end
-	end)
-end
-
---[=[ 
-	A specialized event for Player entities. Fires when a player's character 
-	exits all zones attached to this observer.
-
-	@tag Event
-	@method onPlayerExit
-	@within Observer
-	@param callback (player: Player, zone: Zone, physicalEntity: Entity) -> ()
-	@return () -> () -- Disconnect function
-]=]
-function Observer.onPlayerExit(
-	self: Types.InternalObserver,
-	callback: (Player, Types.Zone, Types.Entity) -> ()
-): () -> ()
-	checkCallback(callback)
-	return self:onExit(function(reference, zone, entity: any)
-		if isPlayer(reference) then
-			callback(reference, zone, entity)
-		end
-	end)
-end
-
---[=[
-	Observes the LocalPlayer.
-
-	```lua
-	observer:observeLocalPlayer(function(zone)
-		local blur = Instance.new("BlurEffect", game.Lighting)
-		return function()
-			blur:Destroy()
-		end
-	end)
-	```
-
-	@client
-	@method observeLocalPlayer
-	@within Observer
-	@param callback (zone: Zone, physicalEntity: Entity) -> (() -> ())?
-	@return () -> () -- Disconnect function
-]=]
-function Observer.observeLocalPlayer(
-	self: Types.InternalObserver,
-	callback: (Types.Zone, Types.Entity) -> (() -> ())?
-): () -> ()
-	checkCallback(callback)
-	if not IS_CLIENT then
-		Log.fatal('Observer:observeLocalPlayer can only be called on the Client.', nil)
-	end
-
-	return self:observe(function(reference, zone, entity)
-		if reference == Players.LocalPlayer then
-			return callback(zone, entity)
-		end
-		return nil
-	end)
-end
-
---[=[ 
-	Specialized event for the LocalPlayer.
-
-	```lua
-	observer:onLocalPlayerEnter(function(zone)
-		print("You entered zone " .. zone:getId())
-		
-		local char = player.Character
-		if char and char:FindFirstChild("Humanoid") then
-			char.Humanoid.WalkSpeed = 24
-		end
-	end)
-	```
-
-	@client
-	@tag Event
-	@method onLocalPlayerEnter
-	@within Observer
-	@param callback (zone: Zone, physicalEntity: Entity) -> ()
-	@return () -> () -- Disconnect function
-]=]
-function Observer.onLocalPlayerEnter(self: Types.InternalObserver, callback: (Types.Zone, Types.Entity) -> ()): () -> ()
-	checkCallback(callback)
-	if not IS_CLIENT then
-		Log.fatal('Observer:onLocalPlayerEnter can only be called on the Client.', nil)
-	end
-
-	return self:onEnter(function(reference, zone, entity: any)
-		if reference == Players.LocalPlayer then
-			callback(zone, entity)
-		end
-	end)
-end
-
---[=[ 
-	A specialized event for the LocalPlayer. Fires when the local player's 
-	character exits all zones attached to this observer.
-
-	@client
-	@tag Event
-	@method onLocalPlayerExit
-	@within Observer
-	@param callback (zone: Zone, physicalEntity: Entity) -> ()
-	@return () -> () -- Disconnect function
-]=]
-function Observer.onLocalPlayerExit(self: Types.InternalObserver, callback: (Types.Zone, Types.Entity) -> ()): () -> ()
-	checkCallback(callback)
-	if not IS_CLIENT then
-		Log.fatal('Observer:onLocalPlayerExit can only be called on the Client.', nil)
-	end
-
-	return self:onExit(function(reference, zone, entity: any)
-		if reference == Players.LocalPlayer then
-			callback(zone, entity)
-		end
-	end)
-end
-
---[=[ 
-	Observes a Group's presence within the observer's zones.
-	The callback fires when the first entity of a group enters, and the 
-	returned cleanup function fires when the last entity of the group leaves.
-
-	```lua
-	observer:observeGroup(function(group, zone)
-		print("Group " .. group:getId() .. " has arrived!")
-		return function()
-			print("Group " .. group:getId() .. " has left entirely.")
-		end
-	end)
-	```
-
-	@method observeGroup
-	@within Observer
-	@param callback (group: Group, zone: Zone, physicalEntity: Entity) -> (() -> ())?
-	@return () -> () -- Disconnect function
-]=]
-function Observer.observeGroup(
-	self: Types.InternalObserver,
-	callback: (Types.Group, Types.Zone, Types.Entity) -> (() -> ())?
-): () -> ()
-	checkCallback(callback)
-	local observerId = self.id
-	local cleanups = {} :: { [number]: () -> () }
-	local generations = {} :: { [number]: number }
-	local disconnected = false
-
-	local disconnectTracker = trackGroups(self, function(groupId, group, zone, entity)
-		local generation = (generations[groupId] or 0) + 1
-		generations[groupId] = generation
-		Callbacks.call(function()
-			local cleanup = callback(group, zone, entity)
-			if type(cleanup) ~= 'function' then
-				return
-			end
-			if disconnected or generations[groupId] ~= generation then
-				cleanup()
-			else
-				cleanups[groupId] = cleanup
-			end
-		end, State.observerSafety[observerId] ~= false)
-	end, function(groupId)
-		generations[groupId] = (generations[groupId] or 0) + 1
-		local cleanup = cleanups[groupId]
-		if cleanup then
-			cleanups[groupId] = nil
-			Callbacks.call(cleanup, State.observerSafety[observerId] ~= false)
-		end
-	end)
-
-	return function()
-		if disconnected then
-			return
-		end
-		disconnected = true
-		disconnectTracker()
-		for groupId, cleanup in cleanups do
-			cleanups[groupId] = nil
-			task.spawn(cleanup)
-		end
-	end
-end
-
---[=[ 
-	Fires when the first member of a Group enters any zone attached to this observer.
-	Subsequent entries by other members of the same group will not trigger this event
-	until the group has completely exited and re-entered.
-
-	@tag Event
-	@method onGroupEnter
-	@within Observer
-	@param callback (group: Group, zone: Zone, physicalEntity: Entity) -> ()
-	@return () -> () -- Disconnect function
-]=]
-function Observer.onGroupEnter(
-	self: Types.InternalObserver,
-	callback: (Types.Group, Types.Zone, Types.Entity) -> ()
-): () -> ()
-	checkCallback(callback)
-	local observerId = self.id
-	return trackGroups(self, function(_, group, zone, entity)
-		Callbacks.call(callback, State.observerSafety[observerId] ~= false, group, zone, entity)
-	end, function() end)
-end
-
---[=[ 
-	Fires when the last remaining member of a Group exits all zones attached to 
-	this observer. This is useful for "cleared" states or stopping group-wide effects.
-
-	@tag Event
-	@method onGroupExit
-	@within Observer
-	@param callback (group: Group, zone: Zone, physicalEntity: Entity) -> ()
-	@return () -> () -- Disconnect function
-]=]
-function Observer.onGroupExit(
-	self: Types.InternalObserver,
-	callback: (Types.Group, Types.Zone, Types.Entity) -> ()
-): () -> ()
-	checkCallback(callback)
-	local observerId = self.id
-	return trackGroups(self, function() end, function(_, group, zone, entity)
-		Callbacks.call(callback, State.observerSafety[observerId] ~= false, group, zone, entity)
-	end)
-end
-
---[=[ 
-	Fires when an entity seamlessly transitions from one attached zone to another 
-	overlapping attached zone.
-
-	@tag Event
-	@method onTransition
-	@within Observer
-	@param callback (entity: any, newZone: Zone, physicalEntity: Entity) -> ()
-	@return () -> () -- Disconnect function
-]=]
-function Observer.onTransition(self: Types.InternalObserver, callback: (any, Types.Zone, Types.Entity) -> ()): () -> ()
-	checkCallback(callback)
-	return Callbacks.connect(State.observerTransitionedCallbacks, self.id, callback)
-end
-
---[=[ 
-	Specialized event for Player entities transitioning between overlapping zones.
-	
-	@tag Event
-	@method onPlayerTransition
-	@within Observer
-	@param callback (player: Player, newZone: Zone, physicalEntity: Entity) -> ()
-	@return () -> () -- Disconnect function
-]=]
-function Observer.onPlayerTransition(
-	self: Types.InternalObserver,
-	callback: (Player, Types.Zone, Types.Entity) -> ()
-): () -> ()
-	checkCallback(callback)
-	return self:onTransition(function(reference, newZone, entity: any)
-		if isPlayer(reference) then
-			callback(reference, newZone, entity)
-		end
-	end)
-end
-
---[=[ 
-	Specialized event for the LocalPlayer transitioning between overlapping zones.
-	
-	@client
-	@tag Event
-	@method onLocalPlayerTransition
-	@within Observer
-	@param callback (newZone: Zone, physicalEntity: Entity) -> ()
-	@return () -> () -- Disconnect function
-]=]
-function Observer.onLocalPlayerTransition(
-	self: Types.InternalObserver,
-	callback: (Types.Zone, Types.Entity) -> ()
-): () -> ()
-	checkCallback(callback)
-	if not IS_CLIENT then
-		Log.fatal('Observer:onLocalPlayerTransition can only be called on the Client.', nil)
-	end
-
-	return self:onTransition(function(reference, newZone, entity: any)
-		if reference == Players.LocalPlayer then
-			callback(newZone, entity)
-		end
-	end)
 end
 
 --[=[ 
@@ -1038,34 +278,7 @@ end
 	@return Observer
 ]=]
 function Observer.setEnabled(self: Types.InternalObserver, enabled: boolean): Types.Observer
-	enabled = not not enabled
-	local wasEnabled = self:isEnabled()
-
-	if wasEnabled == enabled then
-		return self
-	end
-
-	local id = self.id
-	State.observerEnabled[id] = enabled
-	State.logicVersion += 1
-
-	if not enabled then
-		for groupId, observersMap in table.clone(State.groupToObservers) do
-			if not observersMap[id] then
-				continue
-			end
-
-			local group = State.groups[groupId]
-			if not group then
-				continue
-			end
-
-			disconnectObserverFromGroup(id, group)
-		end
-	end
-
-	updateAllEntitiesForObserver(self.id)
-
+	Wiring.setEnabled(self.id, not not enabled)
 	return self
 end
 
@@ -1084,7 +297,7 @@ end
 	@return Observer
 ]=]
 function Observer.setSafety(self: Types.InternalObserver, enabled: boolean): Types.Observer
-	State.observerSafety[self.id] = not not enabled
+	Wiring.setSafety(self.id, not not enabled)
 	return self
 end
 
@@ -1098,8 +311,7 @@ end
 	@return Observer
 ]=]
 function Observer.setPriority(self: Types.InternalObserver, p: number): Types.Observer
-	State.observerPriorityMap[self.id] = checkPriority(p)
-	State.logicVersion += 1
+	Wiring.setPriority(self.id, checkPriority(p))
 	return self
 end
 
@@ -1114,8 +326,7 @@ end
 	@return Observer
 ]=]
 function Observer.setUpdateRate(self: Types.InternalObserver, hz: number): Types.Observer
-	State.observerUpdateRate[self.id] = checkUpdateRate(hz)
-	updateAllEntitiesForObserver(self.id)
+	Wiring.setUpdateRate(self.id, checkUpdateRate(hz))
 	return self
 end
 
@@ -1129,10 +340,7 @@ end
 	@return Observer
 ]=]
 function Observer.setPrecision(self: Types.InternalObserver, n: number): Types.Observer
-	checkPrecision(n)
-
-	State.observerPrecisionSq[self.id] = n ^ 2
-	updateAllEntitiesForObserver(self.id)
+	Wiring.setPrecision(self.id, checkPrecision(n))
 	return self
 end
 
@@ -1144,35 +352,7 @@ end
 	@return boolean
 ]=]
 function Observer.isEnabled(self: Types.InternalObserver): boolean
-	return State.observerEnabled[self.id] ~= false
-end
-
---[=[ 
-	Checks if a specific point in world space is inside any zone attached to this observer.
-	
-	@method isPointInside
-	@within Observer
-	@param position Vector3
-	@return boolean
-]=]
-function Observer.isPointInside(self: Types.InternalObserver, position: Vector3): boolean
-	local observerId = self.id
-
-	local hitCount = leavesAtPoint(position, queryHits)
-	for i = 1, hitCount do
-		local hitId = queryHits[i]
-
-		local observers = zoneAttachedObservers[hitId]
-		if not observers or not table.find(observers, observerId) then
-			continue
-		end
-
-		if leafContainsPoint(hitId, position) then
-			return true
-		end
-	end
-
-	return false
+	return self.enabled
 end
 
 --[=[ 
@@ -1183,7 +363,7 @@ end
 	@return boolean
 ]=]
 function Observer.isSafe(self: Types.InternalObserver): boolean
-	return State.observerSafety[self.id]
+	return self.safety
 end
 
 --[=[ 
@@ -1205,7 +385,7 @@ end
 	@return number
 ]=]
 function Observer.getPriority(self: Types.InternalObserver): number
-	return State.observerPriorityMap[self.id]
+	return self.priority
 end
 
 --[=[ 
@@ -1216,7 +396,7 @@ end
 	@return number
 ]=]
 function Observer.getUpdateRate(self: Types.InternalObserver): number
-	return State.observerUpdateRate[self.id]
+	return self.updateRate
 end
 
 --[=[ 
@@ -1227,279 +407,7 @@ end
 	@return number
 ]=]
 function Observer.getPrecision(self: Types.InternalObserver): number
-	return math.sqrt(State.observerPrecisionSq[self.id])
-end
-
---[=[ 
-	Returns a list of all tracked entities currently inside zones attached to this observer.
-
-	@method getEntitiesInside
-	@within Observer
-	@return { any }
-]=]
-function Observer.getEntitiesInside(self: Types.InternalObserver): { any }
-	local results = {}
-	for entity in State.observerTrackingEntities[self.id] do
-		table.insert(results, State.entityToReference[entity] or entity)
-	end
-	return results
-end
-
---[=[ 
-	Returns a list of all players currently inside zones attached to this observer.
-
-	@method getPlayersInside
-	@within Observer
-	@return { Player }
-]=]
-function Observer.getPlayersInside(self: Types.InternalObserver): { Player }
-	local results = {}
-	for entity in State.observerTrackingEntities[self.id] do
-		local ref = State.entityToReference[entity]
-		if isPlayer(ref) then
-			table.insert(results, ref)
-		end
-	end
-	return results
-end
-
---[=[ 
-	Returns the list of Zones currently attached to this observer.
-
-	@method getZones
-	@within Observer
-	@return { Zone }
-]=]
-function Observer.getZones(self: Types.InternalObserver): { Types.Zone }
-	local results = {}
-	for slot, attachedList in State.zoneAttachedObservers do
-		if not table.find(attachedList, self.id) then
-			continue
-		end
-
-		local zone = State.zoneSlotToZoneObj[slot]
-		if zone then
-			table.insert(results, zone)
-		end
-	end
-	return results
-end
-
---[=[ 
-	Returns the list of Groups currently monitored by this observer.
-	
-	@method getGroups
-	@within Observer
-	@return { Group }
-]=]
-function Observer.getGroups(self: Types.InternalObserver): { Types.Group }
-	local result = {}
-
-	for groupId, observersMap in State.groupToObservers do
-		if not observersMap[self.id] then
-			continue
-		end
-
-		local group = State.groups[groupId]
-		if group then
-			table.insert(result, group)
-		end
-	end
-
-	return result
-end
-
---[=[ 
-	Returns the specific Zone this entity is currently tracked under for this Observer.
-
-	@method getZoneOfEntity
-	@within Observer
-	@param entity Entity -- The entity to get the zone for
-	@return Zone?
-]=]
-function Observer.getZoneOfEntity(self: Types.InternalObserver, entity: any): Types.Zone?
-	entity = References.entityOf(entity)
-
-	local data = State.entityData[entity]
-	if not data then
-		return nil
-	end
-
-	local zoneId = data.activeObserverMemberships[self.id]
-	if zoneId then
-		return State.zoneIdToZoneObj[zoneId]
-	end
-	return nil
-end
-
---[=[ 
-	Returns the specific Zone a player is currently tracked under for this Observer.
-
-	@method getZoneOfPlayer
-	@within Observer
-	@param player Player -- The player to get the zone for
-	@return Zone?
-]=]
-function Observer.getZoneOfPlayer(self: Types.InternalObserver, player: Player): Types.Zone?
-	return self:getZoneOfEntity(player)
-end
-
---[=[ 
-	Returns an array of all entities currently inside a specific zone attached to this observer.
-
-	@method getEntitiesInZone
-	@within Observer
-	@param zone Zone | Zones
-	@return { any }
-]=]
-function Observer.getEntitiesInZone(self: Types.InternalObserver, zone: Types.Zone | Types.Zones): { any }
-	local results = {}
-
-	for entity in self:iterEntitiesInZone(zone) do
-		table.insert(results, entity)
-	end
-
-	return results
-end
-
---[=[ 
-	Returns an array of all players currently inside a specific zone attached to this observer.
-
-	@method getPlayersInZone
-	@within Observer
-	@param zone Zone | Zones
-	@return { Player }
-]=]
-function Observer.getPlayersInZone(self: Types.InternalObserver, zone: Types.Zone | Types.Zones): { Player }
-	local results = {}
-
-	for player in self:iterPlayersInZone(zone) do
-		table.insert(results, player)
-	end
-
-	return results
-end
-
---[=[ 
-	Returns an iterator for all Zones currently attached to this observer.
-	Safe to use while zones are added and removed: those removed before the loop reaches them
-	are skipped, those added are not visited. Finishing the loop lets the next one reuse its memory.
-
-	@method iterZones
-	@within Observer
-	@return () -> Zone?
-]=]
-function Observer.iterZones(self: Types.InternalObserver): () -> Types.Zone?
-	local nextSlot = Snapshot.keys(zoneAttachedObservers)
-	local observerId = self.id
-
-	return function(): Types.Zone?
-		while true do
-			local slot, attachedList = nextSlot()
-			if not slot then
-				return nil
-			end
-
-			if not table.find(attachedList :: { number }, observerId) then
-				continue
-			end
-
-			local zone = State.zoneSlotToZoneObj[slot]
-			if zone then
-				return zone
-			end
-		end
-	end
-end
-
---[=[ 
-	Returns an iterator for all Groups currently monitored by this observer.
-	Safe to use while groups are added and removed: those removed before the loop reaches them
-	are skipped, those added are not visited. Finishing the loop lets the next one reuse its memory.
-
-	@method iterGroups
-	@within Observer
-	@return () -> Group?
-]=]
-function Observer.iterGroups(self: Types.InternalObserver): () -> Types.Group?
-	local nextGroupId = Snapshot.keys(State.groupToObservers)
-	local observerId = self.id
-
-	return function(): Types.Group?
-		while true do
-			local groupId, observersMap = nextGroupId()
-			if not groupId then
-				return nil
-			end
-
-			if not (observersMap :: { [number]: boolean })[observerId] then
-				continue
-			end
-
-			local group = State.groups[groupId]
-			if group then
-				return group
-			end
-		end
-	end
-end
-
---[=[ 
-	Iterates over all entities currently inside zones attached to this observer.
-	Yields both the Entity and the specific Zone they are in. Safe to use while entities enter and leave,
-	also when the loop yields.
-
-	@method iterEntitiesInside
-	@within Observer
-	@return () -> (Entity?, Zone?)
-]=]
-function Observer.iterEntitiesInside(self: Types.InternalObserver): () -> (any?, Types.Zone?)
-	return iterTracked(self.id, nil, false)
-end
-
---[=[ 
-	Iterates over all players currently inside zones attached to this observer.
-	Yields both the Player and the specific Zone they are in. Safe to use while players enter and leave,
-	also when the loop yields.
-
-	@method iterPlayersInside
-	@within Observer
-	@return () -> (Player?, Zone?)
-]=]
-function Observer.iterPlayersInside(self: Types.InternalObserver): () -> (Player?, Types.Zone?)
-	return iterTracked(self.id, nil, true)
-end
-
---[=[ 
-	Iterates over all entities currently inside a specific zone, or any zone of a Zones,
-	attached to this observer. Safe to use while entities enter and leave, also when the loop yields.
-
-	@method iterEntitiesInZone
-	@within Observer
-	@param zone Zone | Zones
-	@return () -> Entity?
-]=]
-function Observer.iterEntitiesInZone(self: Types.InternalObserver, zone: Types.Zone | Types.Zones): () -> Types.Entity?
-	local iterate = iterTracked(self.id, zoneIdsOf(zone), false)
-	return function(): Types.Entity?
-		return (iterate())
-	end
-end
-
---[=[ 
-	Iterates over all players currently inside a specific zone, or any zone of a Zones,
-	attached to this observer. Safe to use while players enter and leave, also when the loop yields.
-
-	@method iterPlayersInZone
-	@within Observer
-	@param zone Zone | Zones
-	@return () -> Player?
-]=]
-function Observer.iterPlayersInZone(self: Types.InternalObserver, zone: Types.Zone | Types.Zones): () -> Player?
-	local iterate = iterTracked(self.id, zoneIdsOf(zone), true)
-	return function(): Player?
-		return (iterate())
-	end
+	return math.sqrt(self.precisionSq)
 end
 
 --[=[ 
@@ -1517,12 +425,11 @@ end
 	@param callback () -> ()
 	@return () -> () -- Disconnect function
 ]=]
-function Observer.onDestroy(self: Types.InternalObserver, callback: () -> ()): () -> ()
-	return Destroyed.connect(self, callback)
-end
+Observer.onDestroy = Destroyed.connect
 
 --[=[ 
 	Cleans up the observer, disables tracking, and unsubscribes it from all groups and zones.
+	Destroying it again does nothing. Its other methods raise an error once it is destroyed.
 	
 	@tag Destructor
 	@method destroy
@@ -1535,39 +442,15 @@ function Observer.destroy(self: Types.InternalObserver): ()
 
 	Destroyed.fireCallbacks(self.onDestroyCallbacks)
 
-	self:setEnabled(false)
-	Memberships.exitObserver(self.id)
-
-	local id = self.id
-	updateAllEntitiesForObserver(id)
-	for _, observers in State.groupToObservers do
-		observers[id] = nil
-	end
-
-	for slot, attached in State.zoneAttachedObservers do
-		if table.find(attached, id) then
-			State.zoneSlotToZoneObj[slot]:detach(self)
-		end
-	end
-
-	State.observerPriorityMap[id] = nil
-	State.observerEnteredCallbacks[id] = nil
-	State.observerExitedCallbacks[id] = nil
-	State.observerTransitionedCallbacks[id] = nil
-	State.observerGroupTrackers[id] = nil
-	State.observerTrackingEntities[id] = nil
-	State.observerIdToObserverObj[id] = nil
-	State.observerEnabled[id] = nil
-	State.observerSafety[id] = nil
-	State.observerUpdateRate[id] = nil
-	State.observerPrecisionSq[id] = nil
-	State.observerStaticCount[id] = nil
-	State.observerDynamicCount[id] = nil
-
-	hasAttachedMap[id] = nil
-	hasSubscribedMap[id] = nil
-
+	Wiring.removeObserver(self)
 	Destroyed.finish(self)
+end
+
+for name, method in ObserverEvents do
+	(Observer :: any)[name] = method
+end
+for name, method in ObserverQueries do
+	(Observer :: any)[name] = method
 end
 
 return Observer
