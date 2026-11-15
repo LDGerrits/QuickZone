@@ -1,45 +1,44 @@
 --!strict
 
+-- Follows grouped players through their characters: the current HumanoidRootPart is the member, the player its
+-- reference
+
 local Players = game:GetService('Players')
 
 local Types = require(script.Parent.Parent.Types)
-local State = require(script.Parent.State)
+local Members = require(script.Parent.Members)
+local References = require(script.Parent.References)
+local Registry = require(script.Parent.Registry)
 
-local activeTrackers = {} :: { [Player]: () -> () }
-local playerSubscriptions = {} :: { [Player]: { [number]: Types.InternalGroup } }
--- Players whose PlayerRemoving has fired. Their Parent is still Players while it runs
+-- A player in a group. Its states: no character, a character without a HumanoidRootPart, or a part linked (hrp set,
+-- and the player its reference). Kept after leaving its last group until its next character, as that may happen in a
+-- callback mid-handling
+type Tracked = {
+	groupIds: { [number]: true },
+	character: Model?,
+	hrp: BasePart?,
+	stop: () -> (),
+}
+
+local tracked = {} :: { [Player]: Tracked }
+-- PlayerRemoving fired. Parent is still Players while it runs
 local leaving = (setmetatable({}, { __mode = 'k' }) :: any) :: { [Player]: true }
 
 local PlayerTracker = {}
 
--- Whether the player is in a group that is not destroyed
-local function isInAnyGroup(player: Player): boolean
-	local subscriptions = playerSubscriptions[player]
-	if subscriptions then
-		for groupId in subscriptions do
-			if State.groups[groupId] then
-				return true
-			end
-		end
-	end
-	return false
-end
-
 local stopTracking: (player: Player) -> ()
 
-local function trackPlayer(player: Player)
-	if activeTrackers[player] then
-		return
-	end
+local function trackPlayer(player: Player, groupIds: { [number]: true }): Tracked
+	-- stop is set once the connections it ends exist
+	local state: Tracked = { groupIds = groupIds, stop = nil :: any }
+	tracked[player] = state
 
 	local charConn: RBXScriptConnection?
 	local charAncestryConn: RBXScriptConnection?
 	local hrpConn: RBXScriptConnection?
-	local currentCharacter: Model?
-	local currentHrp: BasePart?
 
 	local function clearHrp(targetHrp: BasePart?)
-		if targetHrp and targetHrp ~= currentHrp then
+		if targetHrp and targetHrp ~= state.hrp then
 			return
 		end
 
@@ -48,35 +47,27 @@ local function trackPlayer(player: Player)
 			hrpConn = nil
 		end
 
-		local hrp = currentHrp
+		local hrp = state.hrp
 		if hrp then
-			-- Let go first, so an exit callback adding the player to a group doesn't add this part
-			currentHrp = nil
-			if State.referenceToEntity[player] == hrp then
-				State.referenceToEntity[player] = nil
-			end
+			-- Before exits, so a callback re-adding the player doesn't add this part
+			state.hrp = nil
+			References.release(player, hrp)
 
-			local subscriptions = playerSubscriptions[player]
-			if subscriptions then
-				-- Cloned, as exit callbacks may add the player to groups
-				for groupId, group in table.clone(subscriptions) do
-					if State.groups[groupId] then
-						group:_removeEntity(hrp)
-					else
-						subscriptions[groupId] = nil
-					end
-				end
+			-- Cloned: exit callbacks may add the player to groups. A group they destroy has no members left
+			for groupId in table.clone(state.groupIds) do
+				Members.remove(groupId, hrp)
 			end
 
 			-- Unless a callback gave the part to the player again
-			if currentHrp ~= hrp then
-				State.entityToReference[hrp] = nil
+			if state.hrp ~= hrp then
+				References.link(hrp, nil)
 			end
 		end
 	end
 
 	local function clearCharacter()
-		clearHrp()
+		-- Before its part leaves, so an exit callback putting the character back can't link the part again
+		state.character = nil
 		if charConn then
 			charConn:Disconnect()
 			charConn = nil
@@ -85,70 +76,61 @@ local function trackPlayer(player: Player)
 			charAncestryConn:Disconnect()
 			charAncestryConn = nil
 		end
-		currentCharacter = nil
+		clearHrp()
 	end
 
 	local function checkHrp(character: Model)
-		if character ~= currentCharacter then
+		if character ~= state.character then
 			return
 		end
 
 		local hrp = character:FindFirstChild('HumanoidRootPart')
 
-		if hrp and hrp:IsA('BasePart') and hrp ~= currentHrp then
+		if hrp and hrp:IsA('BasePart') and hrp ~= state.hrp then
 			clearHrp()
-			currentHrp = hrp
+			state.hrp = hrp
 
-			State.entityToReference[hrp] = player
-			State.referenceToEntity[player] = hrp
+			References.link(hrp, player)
 
-			-- Listen for the HRP streaming out or getting destroyed, also by its character leaving
 			hrpConn = hrp.AncestryChanged:Connect(function()
 				if not hrp:IsDescendantOf(game) then
 					clearHrp(hrp)
 					-- A new HRP may have been added before this one went
-					if currentCharacter and currentCharacter:IsDescendantOf(game) then
-						checkHrp(currentCharacter)
+					local current = state.character
+					if current and current:IsDescendantOf(game) then
+						checkHrp(current)
 					end
 				end
 			end)
 
-			local subscriptions = playerSubscriptions[player]
-			if subscriptions then
-				-- Cloned, as enter callbacks may add the player to groups, which adds the part themselves
-				for groupId, group in table.clone(subscriptions) do
-					if currentHrp ~= hrp then
-						break
-					elseif State.groups[groupId] then
-						group:_addEntity(hrp)
-					else
-						subscriptions[groupId] = nil
-					end
+			-- Cloned: enter callbacks may add the player to groups, which adds the part itself
+			for groupId in table.clone(state.groupIds) do
+				-- Members.add skips a group a callback destroyed
+				if state.hrp ~= hrp then
+					break
 				end
+				Members.add(groupId, hrp)
 			end
 		end
 	end
 
 	local function onCharacterAdded(character: Model)
-		-- A player in no group is let go here rather than when it leaves its last group, as that may happen in a
-		-- callback while its part is being handled
-		if not isInAnyGroup(player) then
+		if next(state.groupIds) == nil then
 			stopTracking(player)
 			return
 		end
 
 		clearCharacter()
-		currentCharacter = character
+		state.character = character
 		checkHrp(character)
 
-		-- Listen for the HRP streaming in dynamically
 		charConn = character.ChildAdded:Connect(function(child)
 			if child.Name == 'HumanoidRootPart' then
 				checkHrp(character)
 			end
 		end)
 
-		-- A character taken out of the world and put back keeps its HRP, so it is picked up again
+		-- Put back into the world, a character keeps its HRP without ChildAdded
 		charAncestryConn = character.AncestryChanged:Connect(function()
 			if character:IsDescendantOf(game) then
 				checkHrp(character)
@@ -158,12 +140,12 @@ local function trackPlayer(player: Player)
 
 	local addedConn = player.CharacterAdded:Connect(onCharacterAdded)
 	local removingConn = player.CharacterRemoving:Connect(function(character)
-		if currentCharacter == character then
+		if state.character == character then
 			clearCharacter()
 		end
 	end)
 
-	activeTrackers[player] = function()
+	state.stop = function()
 		addedConn:Disconnect()
 		removingConn:Disconnect()
 		clearCharacter()
@@ -172,70 +154,72 @@ local function trackPlayer(player: Player)
 	if player.Character then
 		onCharacterAdded(player.Character)
 	end
+	return state
 end
 
-function PlayerTracker.subscribe(player: Player, group: Types.InternalGroup)
-	-- A player that is leaving or left would never be let go, as its PlayerRemoving has fired
+function PlayerTracker.subscribe(player: Player, groupId: number)
+	-- Its PlayerRemoving already fired, so it would never be let go
 	if player.Parent ~= Players or leaving[player] then
 		return
 	end
 
-	if not playerSubscriptions[player] then
-		playerSubscriptions[player] = {}
+	local state = tracked[player]
+	if state then
+		state.groupIds[groupId] = true
+	else
+		state = trackPlayer(player, { [groupId] = true })
 	end
 
-	playerSubscriptions[player][group.id] = group
-	trackPlayer(player)
-
-	local currentHrp = State.referenceToEntity[player]
-	if currentHrp then
-		group:_addEntity(currentHrp)
-	end
-end
-
-function PlayerTracker.unsubscribe(player: Player, group: Types.InternalGroup)
-	if playerSubscriptions[player] then
-		playerSubscriptions[player][group.id] = nil
-	end
-
-	local currentHrp = State.referenceToEntity[player]
-	if currentHrp then
-		group:_removeEntity(currentHrp)
+	local hrp = state.hrp
+	if hrp then
+		Members.add(groupId, hrp)
 	end
 end
 
-function PlayerTracker.isSubscribed(player: Player, group: Types.InternalGroup): boolean
-	local subscriptions = playerSubscriptions[player]
-	return subscriptions ~= nil and subscriptions[group.id] ~= nil
+function PlayerTracker.unsubscribe(player: Player, groupId: number)
+	local state = tracked[player]
+	if not state then
+		return
+	end
+
+	state.groupIds[groupId] = nil
+	local hrp = state.hrp
+	if hrp then
+		Members.remove(groupId, hrp)
+	end
 end
 
--- The live groups the player was added to, also while it has no character
+function PlayerTracker.isSubscribed(player: Player, groupId: number): boolean
+	local state = tracked[player]
+	return state ~= nil and state.groupIds[groupId] ~= nil
+end
+
+-- Also while it has no character
 function PlayerTracker.groupsOf(player: Player): { Types.InternalGroup }
 	local list = {}
-	for groupId, group in playerSubscriptions[player] or {} do
-		if State.groups[groupId] then
-			table.insert(list, group)
+	local state = tracked[player]
+	if state then
+		for groupId in state.groupIds do
+			-- Never nil: a destroyed group drops its players first
+			table.insert(list, Registry.groups[groupId])
 		end
 	end
 	return list
 end
 
--- Forgets every player added to the group, also those without a character
 function PlayerTracker.dropGroup(groupId: number)
-	for _, subscriptions in playerSubscriptions do
-		subscriptions[groupId] = nil
+	for _, state in tracked do
+		state.groupIds[groupId] = nil
 	end
 end
 
--- Stops following the player's characters and lets go of its part
 function stopTracking(player: Player)
-	-- First, so its part leaves the groups it is still in
-	local cleanup = activeTrackers[player]
-	if cleanup then
-		cleanup()
+	local state = tracked[player]
+	if state then
+		-- Before letting go of its groups, so its part leaves them
+		state.stop()
+		tracked[player] = nil
 	end
-	activeTrackers[player] = nil
-	playerSubscriptions[player] = nil
 end
 
 Players.PlayerRemoving:Connect(function(player)

@@ -10,22 +10,15 @@ local CORNER_WEDGE_SHAPE_VALUE = Enum.PartType.CornerWedge.Value
 local MESH_SHAPE_VALUE = -1 -- Meshes have no Enum.PartType equivalent
 local MESH_TOLERANCE_SQ = 1e-2 * 1e-2 -- 0.01 studs to account for float error up to 50k studs
 
-local MORTON_SHIFT16_MASK = 0xFF0000FF
-local MORTON_SHIFT8_MASK = 0xF00F00F
-local MORTON_SHIFT4_MASK = 0x30C30C3
-local MORTON_SHIFT2_MASK = 0x9249249
+-- Spreads 10 bits two apart for Morton codes: shift and mask
+local MORTON_STEPS = { { 16, 0xFF0000FF }, { 8, 0xF00F00F }, { 4, 0x30C30C3 }, { 2, 0x9249249 } }
 
 local expandLUT = table.create(1024) :: { number }
 for i = 0, 1023 do
 	local value = i
-	value = bit32.bor(bit32.lshift(value, 16), value)
-	value = bit32.band(value, MORTON_SHIFT16_MASK)
-	value = bit32.bor(bit32.lshift(value, 8), value)
-	value = bit32.band(value, MORTON_SHIFT8_MASK)
-	value = bit32.bor(bit32.lshift(value, 4), value)
-	value = bit32.band(value, MORTON_SHIFT4_MASK)
-	value = bit32.bor(bit32.lshift(value, 2), value)
-	value = bit32.band(value, MORTON_SHIFT2_MASK)
+	for _, step in MORTON_STEPS do
+		value = bit32.band(bit32.bor(bit32.lshift(value, step[1]), value), step[2])
+	end
 	expandLUT[i + 1] = value
 end
 
@@ -35,19 +28,18 @@ end
 
 local Geometry = {}
 
+Geometry.BLOCK_SHAPE_VALUE = BLOCK_SHAPE_VALUE
+Geometry.BALL_SHAPE_VALUE = BALL_SHAPE_VALUE
+Geometry.CYLINDER_SHAPE_VALUE = CYLINDER_SHAPE_VALUE
+Geometry.WEDGE_SHAPE_VALUE = WEDGE_SHAPE_VALUE
+Geometry.CORNER_WEDGE_SHAPE_VALUE = CORNER_WEDGE_SHAPE_VALUE
 Geometry.MESH_SHAPE_VALUE = MESH_SHAPE_VALUE
 
-function Geometry.unionBounds(minA: Vector3, maxA: Vector3, minB: Vector3, maxB: Vector3): (Vector3, Vector3)
-	return vector.min(minA, minB), vector.max(maxA, maxB)
-end
-
--- How far a half size reaches along an axis. An infinite one reaches nowhere along an axis it is
--- perpendicular to, where the plain product would be NaN
+-- 0 along an axis the half size is perpendicular to, where inf * 0 would be NaN
 local function reach(direction: number, half: number): number
 	return if direction == 0 then 0 else math.abs(direction) * half
 end
 
--- Bounds of a box from its basis vectors
 function Geometry.getBounds(
 	position: Vector3,
 	right: Vector3,
@@ -55,13 +47,13 @@ function Geometry.getBounds(
 	back: Vector3,
 	halfSize: Vector3
 ): (Vector3, Vector3)
-	-- Calculate the projection of the box extents onto the global axes
 	local x = math.abs(right.X) * halfSize.X + math.abs(up.X) * halfSize.Y + math.abs(back.X) * halfSize.Z
 	local y = math.abs(right.Y) * halfSize.X + math.abs(up.Y) * halfSize.Y + math.abs(back.Y) * halfSize.Z
 	local z = math.abs(right.Z) * halfSize.X + math.abs(up.Z) * halfSize.Y + math.abs(back.Z) * halfSize.Z
 
-	-- Only an infinite size gets here, as for a kill plane
-	if x ~= x or y ~= y or z ~= z then
+	-- An infinite size, as for a kill plane, multiplies a zero component into NaN
+	local hasNaN = x ~= x or y ~= y or z ~= z
+	if hasNaN then
 		x = reach(right.X, halfSize.X) + reach(up.X, halfSize.Y) + reach(back.X, halfSize.Z)
 		y = reach(right.Y, halfSize.X) + reach(up.Y, halfSize.Y) + reach(back.Y, halfSize.Z)
 		z = reach(right.Z, halfSize.X) + reach(up.Z, halfSize.Y) + reach(back.Z, halfSize.Z)
@@ -96,7 +88,6 @@ local function toObjectSpace(point: Vector3, position: Vector3, right: Vector3, 
 	return Vector3.new(vector.dot(offset, right), vector.dot(offset, up), vector.dot(offset, back))
 end
 
--- Takes the position and basis vectors instead of a CFrame
 function Geometry.isPointInShape(
 	point: Vector3,
 	position: Vector3,
@@ -111,7 +102,7 @@ function Geometry.isPointInShape(
 		local localPoint = vector.abs(toObjectSpace(point, position, right, up, back))
 		return vector.min(localPoint, halfSize) == localPoint
 	elseif shapeType == CYLINDER_SHAPE_VALUE then
-		-- Along its X axis. Compared without multiplying by the length, which would be NaN for an infinite one
+		-- Axis along X; no multiply by the length, which is NaN when infinite
 		local localPoint = toObjectSpace(point, position, right, up, back)
 		local radius = halfSize.Y
 		return math.abs(localPoint.X) <= halfSize.X
@@ -144,8 +135,7 @@ function Geometry.isPointInShape(
 		if not part then
 			return false
 		end
-		-- The part's shape placed and sized where the zone is, so a zone that was moved or resized away from
-		-- its part agrees with the trees, which only know the zone
+		-- Mapped onto the part, so a zone moved or resized off its part still agrees with the trees
 		local scale = part.ExtentsSize / (halfSize * 2)
 		local partCFrame = part.CFrame
 		local query = partCFrame:PointToWorldSpace(toObjectSpace(point, position, right, up, back) * scale)

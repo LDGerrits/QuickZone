@@ -9,68 +9,26 @@
 	:::
 ]=]
 
-local CollectionService = game:GetService('CollectionService')
 local Players = game:GetService('Players')
 local RunService = game:GetService('RunService')
 
 local Types = require(script.Parent.Parent.Types)
 local Config = require(script.Parent.Parent.Config)
-local Memberships = require(script.Parent.Parent.Core.Memberships)
-local PlayerTracker = require(script.Parent.Parent.Core.PlayerTracker)
+local Entities = require(script.Parent.Parent.Core.Entities)
+local Groups = require(script.Parent.Parent.Core.Groups)
 local References = require(script.Parent.Parent.Core.References)
-local Scheduler = require(script.Parent.Parent.Core.Scheduler)
-local State = require(script.Parent.Parent.Core.State)
+local Registry = require(script.Parent.Parent.Core.Registry)
 local Destroyed = require(script.Parent.Parent.Utils.Destroyed)
 local Log = require(script.Parent.Parent.Utils.Log)
 local Snapshot = require(script.Parent.Parent.Utils.Snapshot)
-
-local STRAT_POS = Config.Strategy.POS
-local STRAT_PRIM = Config.Strategy.PRIM
-local STRAT_WORLD = Config.Strategy.WORLD
-local STRAT_CFRAME = Config.Strategy.CFRAME
-local STRAT_TRANSFORM = Config.Strategy.TRANSFORM
-local STRAT_PIVOT = Config.Strategy.PIVOT
-
-local DEFAULT_PRECISION_SQ = Config.Observer.precision ^ 2
+local TagWatcher = require(script.Parent.Parent.Utils.TagWatcher)
 
 local IS_CLIENT = RunService:IsClient()
 
 local Group = {}
 Group.__index = Group
 
-local function isPlayer(x: any): boolean
-	return typeof(x) == 'Instance' and x:IsA('Player')
-end
-
-local function isMember(group: Types.InternalGroup, entity: any): boolean
-	local groups = State.entityToGroups[entity]
-	return groups ~= nil and groups[group.id] == true
-end
-
--- Removes an instance from the group once it leaves the game, while the group has autoClean on
-local function watchRemoval(group: Types.InternalGroup, entity: any)
-	local cleanups = State.groupEntityCleanups[group.id]
-	if typeof(entity) == 'Instance' and not cleanups[entity] then
-		cleanups[entity] = entity.AncestryChanged:Connect(function(_, parent)
-			if not parent then
-				group:_removeEntity(entity)
-			end
-		end)
-	end
-end
-
--- Removes a member. A character part of a player goes through the player as well, so the player's next
--- character is not added back
-local function removeMember(group: Types.InternalGroup, entity: any)
-	local reference = State.entityToReference[entity]
-	if isPlayer(reference) then
-		group:_remove(reference)
-	end
-	-- Unless an exit callback destroyed the group meanwhile
-	if not Destroyed.isDead(group) then
-		group:_removeEntity(entity)
-	end
-end
+local ManagedGroup: any
 
 --[=[ 
 	Creates a generic Group. 
@@ -92,8 +50,8 @@ function Group.new<T>(config: {
 	entities: { T }?,
 	autoClean: boolean?,
 }?): Types.Group<T>
-	local id = State.nextGroupId
-	State.nextGroupId += 1
+	local id = Registry.nextGroupId
+	Registry.nextGroupId += 1
 
 	local autoClean = Config.Group.autoClean
 	if config and config.autoClean ~= nil then
@@ -103,17 +61,17 @@ function Group.new<T>(config: {
 	local self: Types.InternalGroup<T> = setmetatable({
 		id = id,
 		phase = 'alive',
-		entities = {},
-		entityIndices = {},
-		autoClean = autoClean,
+		subscribers = {},
+		members = {},
+		memberIndices = {},
+		autoClean = not not autoClean,
+		removalWatches = {},
 	}, Group) :: any
 
-	State.groups[id] = self
-	State.groupToObservers[id] = {}
-	State.groupEntityCleanups[id] = {}
+	Groups.create(self)
 
 	if config and config.entities then
-		self:_addBulk(config.entities)
+		Groups.addBulk(id, config.entities)
 	end
 
 	return self
@@ -123,6 +81,8 @@ end
 	Creates a dynamic Group that automatically tracks all instances with a specific tag.
 	Instances are only tracked while they are descendants of the Workspace.
 
+	Its members are kept for you, so `add`, `addBulk`, `remove`, `removeBulk`, `clear` and `setAutoClean` only warn.
+
 	@tag Constructor
 	@tag Chainable
 	@param tag string
@@ -130,71 +90,28 @@ end
 ]=]
 function Group.fromTag(tag: string): Types.Group<Types.Entity>
 	local group = Group.new({ autoClean = false, entities = nil }) :: Types.InternalGroup<Types.Entity>
-	group.isManaged = true
+	setmetatable(group :: any, ManagedGroup)
 
-	local watchingInstances = {} :: { [Instance]: RBXScriptConnection }
-
-	local function checkAncestry(instance: BasePart | Model | Attachment | Bone | Camera)
+	local id = group.id
+	local stopWatch = TagWatcher.watch(tag, function(instance)
 		if instance:IsDescendantOf(workspace) then
-			group:_addEntity(instance)
+			Groups.addEntity(id, instance :: any)
 		else
-			group:_removeEntity(instance)
+			Groups.removeEntity(id, instance :: any)
 		end
-	end
+	end, function(instance)
+		Groups.removeEntity(id, instance :: any)
+	end, Entities.canTrack)
 
-	local function startWatching(instance: Instance)
-		if watchingInstances[instance] then
-			return
-		end
-
-		if
-			not (
-				instance:IsA('BasePart')
-				or instance:IsA('Model')
-				or instance:IsA('Attachment')
-				or instance:IsA('Bone')
-				or instance:IsA('Camera')
-			)
-		then
-			return
-		end
-
-		watchingInstances[instance] = instance.AncestryChanged:Connect(function()
-			checkAncestry(instance)
-		end)
-
-		checkAncestry(instance)
-	end
-
-	local function stopWatching(instance: Instance)
-		local conn = watchingInstances[instance]
-		if conn then
-			conn:Disconnect()
-			watchingInstances[instance] = nil
-		end
-		group:_removeEntity(instance :: any)
-	end
-
-	local addedConn = CollectionService:GetInstanceAddedSignal(tag):Connect(startWatching)
-	local removedConn = CollectionService:GetInstanceRemovedSignal(tag):Connect(stopWatching)
-
-	for _, instance in CollectionService:GetTagged(tag) do
-		startWatching(instance)
-	end
-
-	group:onDestroy(function()
-		addedConn:Disconnect()
-		removedConn:Disconnect()
-		for instance, _ in watchingInstances do
-			stopWatching(instance)
-		end
-	end)
+	group:onDestroy(stopWatch)
 
 	return group
 end
 
 --[=[ 
 	Returns a Group that automatically tracks all Players in the server.
+
+	Its members are kept for you, so `add`, `addBulk`, `remove`, `removeBulk`, `clear` and `setAutoClean` only warn.
 
 	:::info Behavior
 	* Automatically tracks the `HumanoidRootPart` of every player.
@@ -207,14 +124,14 @@ end
 ]=]
 function Group.players(): Types.Group<Player>
 	local group = Group.new({ autoClean = false, entities = nil }) :: Types.InternalGroup<Player>
-	group.isManaged = true
+	setmetatable(group :: any, ManagedGroup)
 
 	local conn = Players.PlayerAdded:Connect(function(player)
-		group:_add(player)
+		Groups.add(group.id, player)
 	end)
 
 	for _, player in Players:GetPlayers() do
-		group:_add(player)
+		Groups.add(group.id, player)
 	end
 
 	group:onDestroy(function()
@@ -226,6 +143,8 @@ end
 
 --[=[ 
 	Returns a Group that tracks only the LocalPlayer.
+
+	Its members are kept for you, so `add`, `addBulk`, `remove`, `removeBulk`, `clear` and `setAutoClean` only warn.
 
 	:::info Behavior
 	* Automatically tracks the `HumanoidRootPart` of the local player.
@@ -243,9 +162,9 @@ function Group.localPlayer(): Types.Group<Player>
 	end
 
 	local group = Group.new({ autoClean = false, entities = nil }) :: Types.InternalGroup<Player>
-	group.isManaged = true
+	setmetatable(group :: any, ManagedGroup)
 
-	group:_add(Players.LocalPlayer)
+	Groups.add(group.id, Players.LocalPlayer)
 
 	return group
 end
@@ -262,29 +181,7 @@ end
 	@return Group
 ]=]
 function Group.setAutoClean(self: Types.InternalGroup, enabled: boolean): Types.Group
-	if self.isManaged then
-		Log.warn('Cannot set autoClean on a Managed Group. Ignoring request.', nil)
-		return self
-	end
-
-	if self.autoClean == enabled then
-		return self
-	end
-
-	self.autoClean = enabled
-	local cleanups = State.groupEntityCleanups[self.id]
-
-	if enabled then
-		for _, entity in self.entities do
-			watchRemoval(self, entity)
-		end
-	else
-		for entity, conn in cleanups do
-			conn:Disconnect()
-			cleanups[entity] = nil
-		end
-	end
-
+	Groups.setAutoClean(self.id, not not enabled)
 	return self
 end
 
@@ -320,11 +217,8 @@ end
 	@return Group
 ]=]
 function Group.add(self: Types.InternalGroup, entity: any): Types.Group
-	if self.isManaged then
-		Log.warn('Cannot manually add to a Managed Group. Ignoring request.', nil)
-		return self
-	end
-	return self:_add(entity)
+	Groups.add(self.id, entity)
+	return self
 end
 
 --[=[ 
@@ -342,11 +236,8 @@ end
 	@return Group
 ]=]
 function Group.addBulk(self: Types.InternalGroup, entities: { any }): Types.Group
-	if self.isManaged then
-		Log.warn('Cannot manually addBulk to a Managed Group. Ignoring request.', nil)
-		return self
-	end
-	return self:_addBulk(entities)
+	Groups.addBulk(self.id, entities)
+	return self
 end
 
 --[=[ 
@@ -359,11 +250,8 @@ end
 	@return Group
 ]=]
 function Group.remove(self: Types.InternalGroup, entity: any): Types.Group
-	if self.isManaged then
-		Log.warn('Cannot manually remove from a Managed Group. Ignoring request.', nil)
-		return self
-	end
-	return self:_remove(entity)
+	Groups.remove(self.id, entity)
+	return self
 end
 
 --[=[ 
@@ -376,11 +264,8 @@ end
 	@return Group
 ]=]
 function Group.removeBulk(self: Types.InternalGroup, entities: { any }): Types.Group
-	if self.isManaged then
-		Log.warn('Cannot manually removeBulk from a Managed Group. Ignoring request.', nil)
-		return self
-	end
-	return self:_removeBulk(entities)
+	Groups.removeBulk(self.id, entities)
+	return self
 end
 
 --[=[ 
@@ -393,11 +278,8 @@ end
 	@return Group
 ]=]
 function Group.clear(self: Types.InternalGroup): Types.Group
-	if self.isManaged then
-		Log.warn('Cannot clear a Managed Group. Ignoring request.', nil)
-		return self
-	end
-	return self:_clear()
+	Groups.clear(self.id)
+	return self
 end
 
 --[=[ 
@@ -409,9 +291,7 @@ end
 	@return boolean
 ]=]
 function Group.contains(self: Types.InternalGroup, entity: any): boolean
-	-- A player is a member while it has no character too
-	return isMember(self, References.entityOf(entity))
-		or (isPlayer(entity) and PlayerTracker.isSubscribed(entity, self))
+	return Groups.contains(self.id, entity)
 end
 
 --[=[ 
@@ -433,9 +313,10 @@ end
 	@return { any }
 ]=]
 function Group.getEntities(self: Types.InternalGroup): { any }
-	local result = table.create(#self.entities)
-	for i, entity in ipairs(self.entities) do
-		result[i] = State.entityToReference[entity] or entity
+	local members = self.members
+	local result = table.create(#members)
+	for i, entity in ipairs(members) do
+		result[i] = References.referenceOf(entity)
 	end
 	return result
 end
@@ -456,12 +337,12 @@ end
 	@return () -> any?
 ]=]
 function Group.iterEntities(self: Types.InternalGroup): () -> any?
-	local nextEntity = Snapshot.keys(self.entityIndices)
+	local nextEntity = Snapshot.keys(self.memberIndices)
 
 	return function()
 		local entity = nextEntity()
 		if entity ~= nil then
-			return State.entityToReference[entity] or entity
+			return References.referenceOf(entity)
 		end
 		return nil
 	end
@@ -482,13 +363,13 @@ end
 	@param callback () -> ()
 	@return () -> () -- Disconnect function
 ]=]
-function Group.onDestroy(self: Types.InternalGroup, callback: () -> ()): () -> ()
-	return Destroyed.connect(self, callback)
-end
+Group.onDestroy = Destroyed.connect
 
 --[=[ 
 	Cleans up the group, removes all tracked entities, and detaches any 
 	associated observers.
+
+	Destroying it again does nothing. Its other methods raise an error once it is destroyed.
 	
 	@tag Destructor
 	@method destroy
@@ -502,224 +383,27 @@ function Group.destroy(self: Types.InternalGroup): ()
 
 	Destroyed.fireCallbacks(self.onDestroyCallbacks)
 
-	self:_clear()
-	Memberships.groupDestroyed(self.id)
-
-	State.groupToObservers[self.id] = nil
-	State.groups[self.id] = nil
-	State.groupEntityCleanups[self.id] = nil
+	Groups.destroy(self)
 
 	Destroyed.finish(self)
 end
 
-function Group._add(self: Types.InternalGroup, reference: any): Types.Group
-	-- A callback during destroy must not add entities that are never removed
-	if Destroyed.isDestroyed(self) then
+-- Player and tag groups own their members, so the methods that change them only warn
+ManagedGroup = setmetatable({}, { __index = Group }) :: any
+ManagedGroup.__index = ManagedGroup
+
+local function refuse(message: string)
+	return function(self: Types.InternalGroup)
+		Log.warn(message, nil)
 		return self
 	end
-
-	if isPlayer(reference) then
-		PlayerTracker.subscribe(reference, self)
-		return self
-	end
-
-	return self:_addEntity(References.entityOf(reference))
 end
 
--- Adds the entity as given, never through the reference map. For internal callers that hold the instance
-function Group._addEntity(self: Types.InternalGroup, entity: Types.Entity): Types.Group
-	if Destroyed.isDestroyed(self) then
-		return self
-	end
-	if entity == nil then
-		Log.nonFatal('Cannot add nil to Group %d.', nil, self.id)
-		return self
-	end
-
-	if not State.entityToGroups[entity] then
-		State.entityToGroups[entity] = {}
-	end
-
-	if State.entityToGroups[entity][self.id] then
-		return self
-	end
-
-	State.entityToGroups[entity][self.id] = true
-
-	if not State.entityData[entity] then
-		local strat
-		if typeof(entity) == 'Instance' then
-			if entity:IsA('BasePart') then
-				strat = STRAT_POS
-			elseif entity:IsA('Attachment') or entity:IsA('Bone') then
-				strat = STRAT_WORLD
-			elseif entity:IsA('Camera') then
-				strat = STRAT_CFRAME
-			elseif entity:IsA('Model') then
-				strat = entity.PrimaryPart and STRAT_PRIM or STRAT_PIVOT
-			end
-		elseif typeof(entity) == 'table' then
-			if entity.Position then
-				strat = STRAT_POS
-			elseif entity.CFrame then
-				strat = STRAT_CFRAME
-			elseif entity.Transform then
-				strat = STRAT_TRANSFORM
-			elseif entity.WorldPosition then
-				strat = STRAT_WORLD
-			elseif entity.GetPivot then
-				strat = STRAT_PIVOT
-			end
-		end
-
-		if not strat then
-			Log.nonFatal(
-				'Invalid entity (%s). Expected BasePart, Model, Bone, Attachment, Camera, or a valid EntityTable.',
-				nil,
-				tostring(entity)
-			)
-			State.entityToGroups[entity][self.id] = nil
-			if next(State.entityToGroups[entity]) == nil then
-				State.entityToGroups[entity] = nil
-			end
-			return self
-		end
-
-		State.entityData[entity] = {
-			strategy = strat,
-			lastPosition = Vector3.zero,
-			activeObserverMemberships = {},
-			precisionSq = DEFAULT_PRECISION_SQ,
-			updateRate = -1,
-			bucketIndex = 0,
-			dynamicVersion = -1,
-			staticVersion = -1,
-			logicVersion = -1,
-			needsStatic = false,
-			needsDynamic = false,
-		}
-	end
-
-	local idx = #self.entities + 1
-	self.entities[idx] = entity
-	self.entityIndices[entity] = idx
-
-	Scheduler.recheck(entity)
-
-	if self.autoClean then
-		watchRemoval(self, entity)
-	end
-
-	-- Its group may arrive in observers it is already in
-	Memberships.groupsChanged(entity)
-
-	return self
-end
-
-function Group._addBulk(self: Types.InternalGroup, references: { any }): Types.Group
-	for _, reference in references do
-		-- A callback may have destroyed the group
-		if Destroyed.isDestroyed(self) then
-			break
-		end
-		self:_add(reference)
-	end
-	return self
-end
-
-function Group._remove(self: Types.InternalGroup, reference: any): Types.Group
-	if isPlayer(reference) then
-		PlayerTracker.unsubscribe(reference, self)
-		return self
-	end
-
-	-- An entity is removed itself, also when it is another entity's reference, as contains finds it. A player's
-	-- part is removed as the player
-	removeMember(self, References.entityOf(reference))
-	return self
-end
-
--- Removes the entity as given, never through the reference map. For internal callers that hold the member
-function Group._removeEntity(self: Types.InternalGroup, entity: Types.Entity): Types.Group
-	if not State.entityToGroups[entity] or not State.entityToGroups[entity][self.id] then
-		return self
-	end
-
-	local cleanupConn = State.groupEntityCleanups[self.id][entity]
-	if cleanupConn then
-		cleanupConn:Disconnect()
-		State.groupEntityCleanups[self.id][entity] = nil
-	end
-
-	State.entityToGroups[entity][self.id] = nil
-	local data = State.entityData[entity]
-
-	local idx = self.entityIndices[entity]
-	local lastIdx = #self.entities
-	if idx == lastIdx then
-		self.entities[lastIdx] = nil
-		self.entityIndices[entity] = nil
-	else
-		local lastEntity = self.entities[lastIdx]
-		self.entities[idx] = lastEntity
-		self.entityIndices[lastEntity] = idx
-		self.entities[lastIdx] = nil
-		self.entityIndices[entity] = nil
-	end
-
-	Scheduler.recheck(entity)
-
-	Memberships.exitUnsubscribed(entity, data)
-	-- Its group may leave observers it stays in through other groups
-	Memberships.groupsChanged(entity)
-
-	-- Exit callbacks may have removed the entity everywhere, or added it back
-	local groups = State.entityToGroups[entity]
-	if State.entityData[entity] == data and groups and next(groups) == nil then
-		Scheduler.leaveBucket(entity, data)
-		State.entityData[entity] = nil
-		State.entityToGroups[entity] = nil
-		State.entityToObservers[entity] = nil
-		State.dirtyProfiles[entity] = nil
-		State.dirtyTopology[entity] = nil
-
-		local ref = State.entityToReference[entity]
-		if ref and not isPlayer(ref) then
-			State.entityToReference[entity] = nil
-			-- Ensure we only clear the reverse map if it still points to this exact entity
-			if State.referenceToEntity[ref] == entity then
-				State.referenceToEntity[ref] = nil
-			end
-		end
-	end
-
-	return self
-end
-
-function Group._removeBulk(self: Types.InternalGroup, entities: { any }): Types.Group
-	for _, entity in entities do
-		-- An exit callback may have destroyed the group
-		if Destroyed.isDead(self) then
-			break
-		end
-		self:_remove(entity)
-	end
-	return self
-end
-
-function Group._clear(self: Types.InternalGroup): Types.Group
-	-- Iterate backwards for safe removal
-	local entities = self.entities
-	for idx = #entities, 1, -1 do
-		-- An exit callback may have removed entities after this one, or destroyed the group and all of them
-		local entity = entities[idx]
-		if entity ~= nil then
-			removeMember(self, entity)
-		end
-	end
-	-- Players without a character have no member to remove
-	PlayerTracker.dropGroup(self.id)
-	return self
-end
+ManagedGroup.add = refuse('Cannot manually add to a Managed Group. Ignoring request.')
+ManagedGroup.addBulk = refuse('Cannot manually addBulk to a Managed Group. Ignoring request.')
+ManagedGroup.remove = refuse('Cannot manually remove from a Managed Group. Ignoring request.')
+ManagedGroup.removeBulk = refuse('Cannot manually removeBulk from a Managed Group. Ignoring request.')
+ManagedGroup.clear = refuse('Cannot clear a Managed Group. Ignoring request.')
+ManagedGroup.setAutoClean = refuse('Cannot set autoClean on a Managed Group. Ignoring request.')
 
 return Group

@@ -18,30 +18,31 @@
 	:::
 ]=]
 
-local CollectionService = game:GetService('CollectionService')
-
-local Memberships = require(script.Parent.Parent.Core.Memberships)
-local State = require(script.Parent.Parent.Core.State)
+local Registry = require(script.Parent.Parent.Core.Registry)
+local Wiring = require(script.Parent.Parent.Core.Wiring)
 local ZoneShapes = require(script.Parent.Parent.Core.ZoneShapes)
 local Types = require(script.Parent.Parent.Types)
 local Destroyed = require(script.Parent.Parent.Utils.Destroyed)
 local Geometry = require(script.Parent.Parent.Utils.Geometry)
 local Log = require(script.Parent.Parent.Utils.Log)
-local Zones = require(script.Parent.Zones)
+local SyncMode = require(script.Parent.Parent.Utils.SyncMode)
+local ZoneContainers = require(script.Parent.ZoneContainers)
 
-local shapeCFrames = State.shapeCFrames
-local shapeHalfSizes = State.shapeHalfSizes
-local shapeTypes = State.shapeTypes
+local shapeCFrames = ZoneShapes.shapeCFrames
+local shapeHalfSizes = ZoneShapes.shapeHalfSizes
+local shapeTypes = ZoneShapes.shapeTypes
 
-local BLOCK_SHAPE_VALUE = Enum.PartType.Block.Value
+local BLOCK_SHAPE_VALUE = Geometry.BLOCK_SHAPE_VALUE
 local MESH_SHAPE_VALUE = Geometry.MESH_SHAPE_VALUE
+local WEDGE_SHAPE_VALUE = Geometry.WEDGE_SHAPE_VALUE
+local CORNER_WEDGE_SHAPE_VALUE = Geometry.CORNER_WEDGE_SHAPE_VALUE
 
 local SHAPE_MAP: { [string]: number } = {
-	Block = Enum.PartType.Block.Value,
-	Cylinder = Enum.PartType.Cylinder.Value,
-	Ball = Enum.PartType.Ball.Value,
-	Wedge = Enum.PartType.Wedge.Value,
-	CornerWedge = Enum.PartType.CornerWedge.Value,
+	Block = BLOCK_SHAPE_VALUE,
+	Cylinder = Geometry.CYLINDER_SHAPE_VALUE,
+	Ball = Geometry.BALL_SHAPE_VALUE,
+	Wedge = WEDGE_SHAPE_VALUE,
+	CornerWedge = CORNER_WEDGE_SHAPE_VALUE,
 	Mesh = MESH_SHAPE_VALUE,
 }
 local SHAPE_NAMES = {} :: { [number]: Types.ShapeType }
@@ -49,7 +50,6 @@ for name, value in SHAPE_MAP do
 	SHAPE_NAMES[value] = name :: any
 end
 
--- The shape type of a shape name, Block for one that isn't
 local function shapeValueOf(shape: any): number
 	local mapped = SHAPE_MAP[shape]
 	if not mapped then
@@ -68,14 +68,14 @@ local function getShapeEnumValue(part: BasePart): number
 	end
 
 	if part:IsA('WedgePart') then
-		return Enum.PartType.Wedge.Value
+		return WEDGE_SHAPE_VALUE
 	end
 
 	if part:IsA('CornerWedgePart') then
-		return Enum.PartType.CornerWedge.Value
+		return CORNER_WEDGE_SHAPE_VALUE
 	end
 
-	return Enum.PartType.Block.Value
+	return BLOCK_SHAPE_VALUE
 end
 
 local function asQueryablePart(reference: (BasePart | Attachment | Bone)?): BasePart?
@@ -85,7 +85,6 @@ local function asQueryablePart(reference: (BasePart | Attachment | Bone)?): Base
 	return nil
 end
 
--- The shape type and the part it queries. Mesh zones need a part, and fall back to Block without one
 local function resolveShape(zoneId: number, shapeType: number, part: BasePart?): (number, BasePart?)
 	if shapeType ~= MESH_SHAPE_VALUE then
 		return shapeType, nil
@@ -99,14 +98,14 @@ local function resolveShape(zoneId: number, shapeType: number, part: BasePart?):
 	return shapeType, part
 end
 
--- Sets the shape asked for. It is kept, so a Mesh zone that fell back to Block is Mesh again once it has a part
+-- Kept, so a Mesh zone that fell back to Block is Mesh again once it has a part
 local function applyShape(zone: Types.InternalZone, shapeType: number)
 	zone.requestedShapeType = shapeType
 	ZoneShapes.setShape(zone.slot, resolveShape(zone.id, shapeType, asQueryablePart(zone.reference)))
 end
 
 local function clearAutoSync(zone: Types.InternalZone)
-	State.autoSyncZones[zone.slot] = nil
+	Registry.autoSyncZones[zone.slot] = nil
 	if zone.syncConnections then
 		for _, conn in zone.syncConnections do
 			conn:Disconnect()
@@ -121,7 +120,7 @@ local function setupAutoSync(zone: Types.InternalZone, reference: BasePart | Att
 		return
 	end
 
-	-- Each tick reads its CFrame, so anything else would make every tick error
+	-- Every tick reads its CFrame, so anything else would error each tick
 	if typeof(reference) ~= 'Instance' or not (reference:IsA('BasePart') or reference:IsA('Attachment')) then
 		Log.warn(
 			'Cannot autoSync Zone %d to %s. Use a BasePart, Attachment or Bone.',
@@ -132,7 +131,7 @@ local function setupAutoSync(zone: Types.InternalZone, reference: BasePart | Att
 		return
 	end
 
-	State.autoSyncZones[zone.slot] = zone
+	Registry.autoSyncZones[zone.slot] = zone
 
 	local connections = zone.syncConnections or {}
 
@@ -158,46 +157,33 @@ local function setupAutoSync(zone: Types.InternalZone, reference: BasePart | Att
 	zone:sync()
 end
 
-local function updateObserverZoneCount(observerId: number, isDynamic: boolean, delta: number)
-	local dict = isDynamic and State.observerDynamicCount or State.observerStaticCount
-	local current = dict[observerId] or 0
-	local newCount = current + delta
-	dict[observerId] = newCount
-
-	-- Only flag entities dirty if the observer's topology fundamentally changed
-	if (current == 0 and newCount == 1) or (current == 1 and newCount == 0) then
-		-- Only force a global logic override when an observer loses its last zone
-		if current == 1 and newCount == 0 then
-			State.logicVersion += 1
-		end
-
-		for groupId, observers in State.groupToObservers do
-			if not observers[observerId] then
-				continue
-			end
-
-			local group = State.groups[groupId]
-			if not group then
-				continue
-			end
-
-			for _, entity in group.entities do
-				State.dirtyTopology[entity] = true
-			end
-		end
+-- Whether a zone syncs is not stored apart: it does while autoSync is on and its reference can be followed
+local function followReference(zone: Types.InternalZone)
+	clearAutoSync(zone)
+	if zone.autoSync and zone.reference then
+		setupAutoSync(zone, zone.reference)
 	end
 end
 
--- Checked before a setter writes, as a bad value stored in the zone would break every later write
-local function checkCFrame(cframe: any)
-	if typeof(cframe) ~= 'CFrame' then
-		Log.fatal('Zone cframe must be a CFrame, got %s.', nil, typeof(cframe))
+local function syncModeOf(zone: Types.InternalZone): Types.SyncMode
+	return SyncMode.of(ZoneShapes.isDynamic(zone.slot), zone.autoSync)
+end
+
+-- Every change of mode goes through here, so the tree and the sync agree with it
+local function setSyncMode(zone: Types.InternalZone, mode: Types.SyncMode)
+	local autoSync = mode == 'synced'
+	local syncChanged = zone.autoSync ~= autoSync
+	zone.autoSync = autoSync
+	Wiring.setZoneDynamic(zone.slot, mode ~= 'static')
+	if syncChanged then
+		followReference(zone)
 	end
 end
 
-local function checkSize(size: any)
-	if typeof(size) ~= 'Vector3' then
-		Log.fatal('Zone size must be a Vector3, got %s.', nil, typeof(size))
+-- Checked before writing, as a stored bad value breaks every later write
+local function checkType(field: string, expected: string, value: any)
+	if typeof(value) ~= expected then
+		Log.fatal('Zone %s must be a %s, got %s.', nil, field, expected, typeof(value))
 	end
 end
 
@@ -210,52 +196,7 @@ end
 local Zone = {}
 Zone.__index = Zone
 
-type PartsConfig = { isDynamic: boolean?, metadata: any?, autoSync: boolean? }
-
--- Zones for the parts among initial and the instances added reports, until removed reports them
-local function fromContainer(
-	config: PartsConfig?,
-	added: RBXScriptSignal,
-	removed: RBXScriptSignal,
-	initial: { Instance }
-): Types.Zones
-	local zones = Zones.new(config) :: Types.InternalZones
-	local instanceToZone = {} :: { [Instance]: Types.Zone }
-
-	local function onAdded(instance: Instance)
-		if instance:IsA('BasePart') and not instanceToZone[instance] then
-			local zone = Zone.fromPart(instance, { isDynamic = zones.dynamic })
-			instanceToZone[instance] = zone
-			zones:add(zone)
-		end
-	end
-
-	local function onRemoved(instance: Instance)
-		local zone = instanceToZone[instance]
-		if zone then
-			instanceToZone[instance] = nil
-			if not Destroyed.isDestroyed(zone) then
-				zone:destroy()
-			end
-		end
-	end
-
-	local addedConn = added:Connect(onAdded)
-	local removedConn = removed:Connect(onRemoved)
-	for _, instance in initial do
-		onAdded(instance)
-	end
-
-	zones:onDestroy(function()
-		addedConn:Disconnect()
-		removedConn:Disconnect()
-		for instance in instanceToZone do
-			onRemoved(instance)
-		end
-	end)
-
-	return zones
-end
+type PartsConfig = Types.PartsConfig
 
 local function newZoneInternal(
 	cframe: CFrame,
@@ -266,39 +207,28 @@ local function newZoneInternal(
 	metadata: any?,
 	autoSync: boolean
 ): Types.Zone
-	-- Checked before anything is registered, so a bad config can't leave a broken slot in the tree
-	checkCFrame(cframe)
-	checkSize(size)
+	-- Checked before registering, so a bad config leaves no broken slot in the tree
+	checkType('cframe', 'CFrame', cframe)
+	checkType('size', 'Vector3', size)
 	checkReference(reference)
 
-	local id = State.nextZoneId
-	State.nextZoneId += 1
-
-	-- Keyed by slot, which is reused, so the tables stay arrays
-	local slot = table.remove(State.freeZoneSlots)
-	if not slot then
-		slot = State.zoneSlotCount + 1
-		State.zoneSlotCount = slot
-	end
-	State.zoneSlotIds[slot] = id
+	local id = Registry.nextZoneId
+	Registry.nextZoneId += 1
 
 	local resolvedType, part = resolveShape(id, shapeType, asQueryablePart(reference))
-	ZoneShapes.add(slot, isDynamic, cframe, size * 0.5, resolvedType, part)
 
 	local self: Types.InternalZone = setmetatable({
 		id = id,
 		phase = 'alive',
-		slot = slot,
 		requestedShapeType = shapeType,
 		reference = reference,
 		metadata = metadata,
 		autoSync = false,
 	}, Zone) :: any
-	State.zoneIdToZoneObj[id] = self
-	State.zoneSlotToZoneObj[slot] = self
+	Wiring.addZone(self, isDynamic, cframe, size * 0.5, resolvedType, part)
 
 	if autoSync then
-		self:setAutoSync(true)
+		setSyncMode(self, 'synced')
 	end
 
 	return self
@@ -394,276 +324,26 @@ function Zone.fromPart(part: BasePart, config: PartsConfig?): Types.Zone
 	return newZoneInternal(part.CFrame, part.ExtentsSize, shapeId, part, isDynamic, metadata, autoSync)
 end
 
---[=[
-	Creates and manages a collection of Zones from a static array of BaseParts.
-	
-	@tag Constructor
-	@tag Chainable
-	@within Zone
-	@param parts { BasePart }
-	@param config { isDynamic: boolean?, metadata: any?, autoSync: boolean? }?
-	@return Zones
-]=]
-function Zone.fromParts(parts: { BasePart }, config: PartsConfig?): Types.Zones
-	local zones = Zones.new(config) :: Types.InternalZones
-	for _, part in parts do
-		if typeof(part) == 'Instance' and part:IsA('BasePart') then
-			zones:add(Zone.fromPart(part, { isDynamic = zones.dynamic }))
-		end
+-- Kept for scripts that attach from the zone. Observer:attach is the way to do it
+function Zone.attach(self: Types.InternalZone, observer: any): Types.Zone
+	if not Destroyed.isDead(observer) then
+		observer:attach(self)
 	end
-	return zones
-end
-
---[=[
-	Dynamically creates and manages a Zones object from all BaseParts that are 
-	direct children of the given Instance. Automatically updates as children are added/removed.
-	
-	@tag Constructor
-	@tag Chainable
-	@within Zone
-	@param parent Instance
-	@param config { isDynamic: boolean?, metadata: any?, autoSync: boolean? }?
-	@return Zones
-]=]
-function Zone.fromChildren(parent: Instance, config: PartsConfig?): Types.Zones
-	return fromContainer(config, parent.ChildAdded, parent.ChildRemoved, parent:GetChildren())
-end
-
---[=[
-	Dynamically creates and manages a Zones object from all BaseParts contained 
-	anywhere within the given Instance. Automatically updates as descendants are added/removed.
-	
-	```lua
-	local mapZones = QuickZone.Zone.fromDescendants(workspace.HazardFolder)
-	```
-	
-	@tag Constructor
-	@tag Chainable
-	@within Zone
-	@param parent Instance -- The container (Model, Folder, etc.) to search through.
-	@param config { isDynamic: boolean?, metadata: any?, autoSync: boolean? }?
-	@return Zones
-]=]
-function Zone.fromDescendants(parent: Instance, config: PartsConfig?): Types.Zones
-	return fromContainer(config, parent.DescendantAdded, parent.DescendantRemoving, parent:GetDescendants())
-end
-
---[=[
-	Dynamically creates and manages Zones for all BaseParts with a specific CollectionService tag.
-	If the tag is applied to a container (e.g., a Model or a Folder), it will create zones for all BasePart descendants.
-	
-	@tag Constructor
-	@tag Chainable
-	@within Zone
-	@param tag string
-	@param config { isDynamic: boolean?, metadata: any?, autoSync: boolean? }?
-	@return Zones
-]=]
-function Zone.fromTag(tag: string, config: PartsConfig?): Types.Zones
-	local zones = Zones.new(config) :: Types.InternalZones
-
-	local watchingAncestry = {} :: { [Instance]: RBXScriptConnection }
-	local containerConnections = {} :: { [Instance]: { RBXScriptConnection } }
-	local partDestroyingConnections = {} :: { [BasePart]: RBXScriptConnection }
-	local instanceToZone = {} :: { [BasePart]: Types.Zone }
-	-- The tagged instances that claim each part, the part itself or a tagged container. A set rather than a
-	-- count, as a tagged instance reports itself again each time it moves
-	local partClaims = {} :: { [BasePart]: { [Instance]: true } }
-
-	local function dropPart(part: BasePart)
-		partClaims[part] = nil
-		local deadZone = instanceToZone[part]
-		if deadZone then
-			instanceToZone[part] = nil
-			if not Destroyed.isDestroyed(deadZone) then
-				deadZone:destroy()
-			end
-		end
-		local destroyingConn = partDestroyingConnections[part]
-		if destroyingConn then
-			destroyingConn:Disconnect()
-			partDestroyingConnections[part] = nil
-		end
-	end
-
-	local function releasePart(part: BasePart, claimer: Instance)
-		local claims = partClaims[part]
-		if not claims or not claims[claimer] then
-			return
-		end
-		claims[claimer] = nil
-		-- No more active tags claim this part, so safe to destroy
-		if next(claims) == nil then
-			dropPart(part)
-		end
-	end
-
-	local function addZone(part: BasePart)
-		local newZone = Zone.fromPart(part, { isDynamic = zones.dynamic })
-		instanceToZone[part] = newZone
-		zones:add(newZone)
-	end
-
-	local function claimPart(part: BasePart, claimer: Instance)
-		local claims = partClaims[part]
-		if claims then
-			-- A zone the user destroyed comes back on a new claim, not when a claimer reports itself again as it moves
-			if not claims[claimer] then
-				claims[claimer] = true
-				if Destroyed.isDestroyed(instanceToZone[part]) then
-					addZone(part)
-				end
-			end
-			return
-		end
-		partClaims[part] = { [claimer] = true }
-
-		addZone(part)
-
-		partDestroyingConnections[part] = part.Destroying:Connect(function()
-			dropPart(part)
-		end)
-	end
-
-	-- Releases what a tagged instance claimed, as it left the workspace or lost its tag
-	local function releaseInstance(instance: Instance)
-		if instance:IsA('BasePart') then
-			releasePart(instance, instance)
-			return
-		end
-		local conns = containerConnections[instance]
-		if conns then
-			conns[1]:Disconnect()
-			conns[2]:Disconnect()
-			containerConnections[instance] = nil
-		end
-		for _, descendant in instance:GetDescendants() do
-			if descendant:IsA('BasePart') then
-				releasePart(descendant, instance)
-			end
-		end
-	end
-
-	local function processTaggedInstance(instance: Instance)
-		if not instance:IsDescendantOf(workspace) then
-			releaseInstance(instance)
-		elseif instance:IsA('BasePart') then
-			claimPart(instance, instance)
-		elseif not containerConnections[instance] then
-			local addedConn = instance.DescendantAdded:Connect(function(descendant)
-				if descendant:IsA('BasePart') then
-					claimPart(descendant, instance)
-				end
-			end)
-			local removedConn = instance.DescendantRemoving:Connect(function(descendant)
-				if descendant:IsA('BasePart') then
-					releasePart(descendant, instance)
-				end
-			end)
-			containerConnections[instance] = { addedConn, removedConn }
-
-			for _, descendant in instance:GetDescendants() do
-				if descendant:IsA('BasePart') then
-					claimPart(descendant, instance)
-				end
-			end
-		end
-	end
-
-	local function startWatching(instance: Instance)
-		if watchingAncestry[instance] then
-			return
-		end
-		watchingAncestry[instance] = instance.AncestryChanged:Connect(function()
-			processTaggedInstance(instance)
-		end)
-		processTaggedInstance(instance)
-	end
-
-	local function stopWatching(instance: Instance)
-		local conn = watchingAncestry[instance]
-		if conn then
-			conn:Disconnect()
-			watchingAncestry[instance] = nil
-		end
-		releaseInstance(instance)
-	end
-
-	local addedConn = CollectionService:GetInstanceAddedSignal(tag):Connect(startWatching)
-	local removedConn = CollectionService:GetInstanceRemovedSignal(tag):Connect(stopWatching)
-	for _, instance in CollectionService:GetTagged(tag) do
-		startWatching(instance)
-	end
-
-	zones:onDestroy(function()
-		addedConn:Disconnect()
-		removedConn:Disconnect()
-		for inst in watchingAncestry do
-			stopWatching(inst)
-		end
-		for _, conn in partDestroyingConnections do
-			conn:Disconnect()
-		end
-		table.clear(watchingAncestry)
-		table.clear(containerConnections)
-		table.clear(partDestroyingConnections)
-		table.clear(instanceToZone)
-		table.clear(partClaims)
-	end)
-
-	return zones
-end
-
--- private
-function Zone.attach(self: Types.InternalZone, observer: Types.InternalObserver): Types.Zone
-	if Destroyed.isDestroyed(self) then
-		return self
-	end
-
-	local attached = State.zoneAttachedObservers[self.slot] or {}
-	State.zoneAttachedObservers[self.slot] = attached
-
-	if not table.find(attached, observer.id) then
-		table.insert(attached, observer.id)
-		State.zoneSoleObserver[self.slot] = if #attached == 1 then attached[1] else nil
-		updateObserverZoneCount(observer.id, ZoneShapes.isDynamic(self.slot), 1)
-		ZoneShapes.touch(self.slot)
-	end
-
 	return self
 end
 
--- private
-function Zone.detach(self: Types.InternalZone, observer: Types.InternalObserver): Types.Zone
-	local attached = State.zoneAttachedObservers[self.slot]
-	if not attached then
-		return self
+-- Kept for scripts that detach from the zone. Observer:detach is the way to do it
+function Zone.detach(self: Types.InternalZone, observer: any): Types.Zone
+	if not Destroyed.isDead(observer) then
+		observer:detach(self)
 	end
-
-	local idx = table.find(attached, observer.id)
-	if idx then
-		local lastIdx = #attached
-		if idx ~= lastIdx then
-			attached[idx] = attached[lastIdx]
-		end
-		attached[lastIdx] = nil
-		State.zoneSoleObserver[self.slot] = if #attached == 1 then attached[1] else nil
-		updateObserverZoneCount(observer.id, ZoneShapes.isDynamic(self.slot), -1)
-		-- Its entities leave on the next tick, unless the zone is destroyed first
-		ZoneShapes.touch(self.slot)
-	end
-
-	if #attached == 0 then
-		State.zoneAttachedObservers[self.slot] = nil
-	end
-
 	return self
 end
 
 --[=[ 
 	Enables or disables automatic polling and syncing to the tracked BasePart.
 	If the zone is currently static, it will automatically be set to dynamic.
-	A zone without a reference warns and starts syncing once `setReference` gives it one.
+	A zone without a reference starts syncing once `setReference` gives it one.
 
 	@tag Chainable
 	@method setAutoSync
@@ -672,26 +352,7 @@ end
 	@return Zone
 ]=]
 function Zone.setAutoSync(self: Types.InternalZone, autoSync: boolean): Types.Zone
-	autoSync = not not autoSync
-	if self.autoSync == autoSync then
-		return self
-	end
-
-	self.autoSync = autoSync
-	if autoSync then
-		if not ZoneShapes.isDynamic(self.slot) then
-			self:setDynamic(true)
-		end
-
-		if self.reference then
-			setupAutoSync(self, self.reference)
-		else
-			Log.warn('Cannot autoSync Zone %d without a tracked reference.', nil, self.id)
-		end
-	else
-		clearAutoSync(self)
-	end
-
+	setSyncMode(self, SyncMode.withAutoSync(syncModeOf(self), autoSync))
 	return self
 end
 
@@ -710,17 +371,11 @@ function Zone.setReference(self: Types.InternalZone, reference: (BasePart | Atta
 	self.reference = reference
 
 	if self.requestedShapeType == MESH_SHAPE_VALUE then
-		-- Mesh zones query the part directly, so the new reference has to take over.
-		-- Without a queryable part the zone falls back to its bounding box.
+		-- Mesh zones query the part directly, so the new reference has to take over
 		applyShape(self, MESH_SHAPE_VALUE)
 	end
 
-	if self.autoSync then
-		clearAutoSync(self)
-		if reference then
-			setupAutoSync(self, reference)
-		end
-	end
+	followReference(self)
 
 	return self
 end
@@ -744,7 +399,6 @@ end
 function Zone.sync(self: Types.InternalZone): Types.Zone
 	local reference = self.reference
 	if not reference then
-		Log.warn('Zone:sync failed for Zone %d. No reference found.', nil, self.id)
 		return self
 	end
 
@@ -774,27 +428,7 @@ end
 	@return Zone
 ]=]
 function Zone.setDynamic(self: Types.InternalZone, isDynamic: boolean): Types.Zone
-	-- A boolean, as the observers' zone counts below assume the zone really changes tree
-	isDynamic = not not isDynamic
-	local slot = self.slot
-	if ZoneShapes.isDynamic(slot) == isDynamic then
-		return self
-	end
-
-	ZoneShapes.setDynamic(slot, isDynamic)
-
-	local attached = State.zoneAttachedObservers[slot]
-	if attached then
-		for _, obsId in attached do
-			updateObserverZoneCount(obsId, not isDynamic, -1)
-			updateObserverZoneCount(obsId, isDynamic, 1)
-		end
-	end
-
-	if not isDynamic and self.autoSync then
-		self:setAutoSync(false)
-	end
-
+	setSyncMode(self, SyncMode.withDynamic(syncModeOf(self), isDynamic))
 	return self
 end
 
@@ -812,7 +446,7 @@ end
 	@return Zone
 ]=]
 function Zone.setCFrame(self: Types.InternalZone, cf: CFrame): Types.Zone
-	checkCFrame(cf)
+	checkType('cframe', 'CFrame', cf)
 	ZoneShapes.setCFrame(self.slot, cf)
 	return self
 end
@@ -831,9 +465,7 @@ end
 	@return Zone
 ]=]
 function Zone.setPosition(self: Types.InternalZone, pos: Vector3): Types.Zone
-	if typeof(pos) ~= 'Vector3' then
-		Log.fatal('Zone position must be a Vector3, got %s.', nil, typeof(pos))
-	end
+	checkType('position', 'Vector3', pos)
 	return self:setCFrame(shapeCFrames[self.slot].Rotation + pos)
 end
 
@@ -851,7 +483,7 @@ end
 	@return Zone
 ]=]
 function Zone.setSize(self: Types.InternalZone, size: Vector3): Types.Zone
-	checkSize(size)
+	checkType('size', 'Vector3', size)
 	ZoneShapes.setHalfSize(self.slot, size * 0.5)
 	return self
 end
@@ -999,12 +631,11 @@ end
 	@param callback () -> ()
 	@return () -> () -- Disconnect function
 ]=]
-function Zone.onDestroy(self: Types.InternalZone, callback: () -> ()): () -> ()
-	return Destroyed.connect(self, callback)
-end
+Zone.onDestroy = Destroyed.connect
 
 --[=[ 
 	Cleans up the zone, removes it from the LBVH tree, and detaches all observers.
+	Destroying it again does nothing. Its other methods raise an error once it is destroyed.
 
 	:::caution Rebuild Request
 	Requests a rebuild of corresponding tree (batched per frame).
@@ -1020,38 +651,17 @@ function Zone.destroy(self: Types.InternalZone): ()
 		return
 	end
 
-	clearAutoSync(self)
-	self.autoSync = false
+	self:setAutoSync(false)
 
-	local id = self.id
-	local slot = self.slot
-
-	-- Detach before any callback runs, so a callback that updates can't move entities back in
-	local attachedObservers = State.zoneAttachedObservers[slot]
-	State.zoneAttachedObservers[slot] = nil
-	State.zoneSoleObserver[slot] = nil
-
-	if attachedObservers then
-		for _, observerId in attachedObservers do
-			updateObserverZoneCount(observerId, ZoneShapes.isDynamic(slot), -1)
-		end
-	end
-
-	-- Leave while the zone object is still alive, so callbacks get it
-	Memberships.leaveZone(id)
-
-	Destroyed.fireCallbacks(self.onDestroyCallbacks)
-
-	State.zoneIdToZoneObj[id] = nil
-	State.zoneSlotToZoneObj[slot] = nil
-	State.zoneSlotIds[slot] = nil
-	ZoneShapes.remove(slot)
-
-	-- Reusable right away, a stale tree leaf checks the new zone's shape
-	table.insert(State.freeZoneSlots, slot)
-	State.zonesBeingDestroyed[id] = nil
+	Wiring.removeZone(self)
 
 	Destroyed.finish(self)
 end
+
+ZoneContainers.setZone(Zone)
+Zone.fromParts = ZoneContainers.fromParts
+Zone.fromChildren = ZoneContainers.fromChildren
+Zone.fromDescendants = ZoneContainers.fromDescendants
+Zone.fromTag = ZoneContainers.fromTag
 
 return Zone

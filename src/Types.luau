@@ -37,16 +37,9 @@ export type Entity = Player | BasePart | Model | Camera | Attachment | Bone | En
 -- See Utils/Destroyed
 export type Phase = 'alive' | 'destroying' | 'dead'
 
-export type BoundingVolume = {
-	position: Vector3,
-	cframe: CFrame,
-	halfSize: Vector3,
-	type: ShapeType,
-	radiusSq: number?,
-	start: Vector3?,
-	axis: Vector3?,
-	axisLength: number?,
-}
+export type Destroyable = { phase: Phase, onDestroyCallbacks: { () -> () }? }
+
+export type SyncMode = 'static' | 'dynamic' | 'synced'
 
 -- Flat LBVH, see Utils/LinearBVH for the node layout
 export type Tree = {
@@ -58,7 +51,7 @@ export type Tree = {
 	refitSkips: number,
 	-- Its zones changed since it was last built or refit
 	pending: boolean,
-	-- Zones were added or removed, so it must be rebuilt rather than refit
+	-- Zones were added or removed, so refit can't be used
 	membersChanged: boolean,
 }
 
@@ -82,18 +75,27 @@ export type ZoneChanges = {
 	history: { ChangeSlot },
 }
 
+-- Fields by writer
 export type EntityData = {
+	-- Memberships
 	activeObserverMemberships: { [number]: number },
-	lastPosition: Vector3,
+	-- Entities. Dropped once it left its last group, after which its table is never reused
 	strategy: number,
+	groups: { [number]: true },
+	dropped: boolean,
+	-- Routing. The observers its groups bring it into, nil while none does
+	linkedObservers: { [number]: true }?,
 	precisionSq: number,
 	updateRate: number,
 	bucketIndex: number,
-	staticVersion: number,
-	dynamicVersion: number,
-	logicVersion: number,
 	needsStatic: boolean,
 	needsDynamic: boolean,
+	-- Scheduler, and Routing.recheck. -1 forces a check next tick
+	logicVersion: number,
+	-- Scheduler
+	lastPosition: Vector3,
+	staticVersion: number,
+	dynamicVersion: number,
 }
 
 export type Group<T = any> = {
@@ -112,21 +114,21 @@ export type Group<T = any> = {
 	destroy: (self: Group<T>) -> (),
 }
 
-export type InternalGroup<T = any> = Group<T> & {
-	_add: (self: Group<T>, entity: T) -> Group<T>,
-	_addEntity: (self: Group<T>, entity: any) -> Group<T>,
-	_addBulk: (self: Group<T>, entities: { T }) -> Group<T>,
-	_remove: (self: Group<T>, entity: T) -> Group<T>,
-	_removeEntity: (self: Group<T>, entity: any) -> Group<T>,
-	_removeBulk: (self: Group<T>, entities: { T }) -> Group<T>,
-	_clear: (self: Group<T>) -> Group<T>,
+-- Its state is kept on the object, registered in Registry.groups while alive. The class sets first values, then
+-- the writers are:
+--   subscribers                             Links
+--   members, memberIndices                  Entities
+--   autoClean, removalWatches               Members
+export type InternalGroup<T = any> = Group<T> & Destroyable & {
 	id: number,
-	entities: { T },
-	entityIndices: { [any]: number },
-	isManaged: boolean?,
+	-- Observers subscribed to it
+	subscribers: { [number]: true },
+	-- Swap-removed, each at its index in memberIndices. Emptied in place on destroy, so a loop holding it ends
+	members: { Entity },
+	memberIndices: { [Entity]: number },
 	autoClean: boolean,
-	onDestroyCallbacks: { () -> () }?,
-	phase: Phase,
+	-- Instance members watched for removal while autoClean is on
+	removalWatches: { [Instance]: RBXScriptConnection },
 }
 
 export type GroupClass = {
@@ -165,7 +167,7 @@ export type Zone = {
 	destroy: (self: Zone) -> (),
 }
 
-export type InternalZone = Zone & {
+export type InternalZone = Zone & Destroyable & {
 	attach: (self: Zone, observer: any) -> Zone,
 	detach: (self: Zone, observer: any) -> Zone,
 
@@ -177,8 +179,6 @@ export type InternalZone = Zone & {
 	metadata: any?,
 	autoSync: boolean,
 	syncConnections: { RBXScriptConnection }?,
-	onDestroyCallbacks: { () -> () }?,
-	phase: Phase,
 }
 
 export type Zones = {
@@ -199,22 +199,25 @@ export type Zones = {
 	destroy: (self: Zones) -> (),
 }
 
-export type InternalZones = Zones & {
+export type InternalZones = Zones & Destroyable & {
 	attach: (self: Zones, observer: any) -> Zones,
 	detach: (self: Zones, observer: any) -> Zones,
+	_attachObserver: (self: Zones, observer: any) -> Zones,
+	_detachObserver: (self: Zones, observer: any) -> Zones,
 
-	autoSync: boolean,
-	dynamic: boolean,
+	syncMode: SyncMode,
 	metadata: any?,
 	zones: { [any]: boolean },
 	observers: { [any]: boolean },
-	onDestroyCallbacks: { () -> () }?,
-	phase: Phase,
 	onDestroyObserverCleanups: { [any]: () -> () },
 	onDestroyZoneCleanups: { [any]: () -> () },
 	add: (self: InternalZones, zone: Zone) -> (),
 	remove: (self: InternalZones, zone: Zone) -> (),
 }
+
+-- Options of the Zone constructors that make zones from parts, for their code. The public signatures in ZoneClass
+-- spell them out, so an editor shows the fields rather than this name
+export type PartsConfig = { isDynamic: boolean?, metadata: any?, autoSync: boolean? }
 
 export type ZoneClass = {
 	new: (
@@ -314,11 +317,39 @@ export type ObserverClass = {
 	) -> Observer<T>,
 }
 
-export type InternalObserver<T = any> = Observer<T> & {
+-- Its state is kept on the object, registered in Registry.observers while alive. The class sets first values, then
+-- the writers are:
+--   priority, updateRate, precisionSq,
+--   enabled, safety, the callback lists     Wiring
+--   staticZoneCount, dynamicZoneCount       Routing
+--   tracked                                 Memberships
+--   the callback lists' entries             Callbacks
+--   trackers                                GroupPresence
+--   hasAttached, hasSubscribed              Observer
+export type InternalObserver<T = any> = Observer<T> & Destroyable & {
 	id: number,
-	onDestroyCallbacks: { () -> () }?,
-	phase: Phase,
+	priority: number,
+	updateRate: number,
+	precisionSq: number,
+	enabled: boolean,
+	safety: boolean,
+	-- Attached zones per tree, which decide the trees its entities query
+	staticZoneCount: number,
+	dynamicZoneCount: number,
+	-- The zone id each entity inside is in
+	tracked: { [Entity]: number },
+	enteredCallbacks: { ObserverCallback },
+	exitedCallbacks: { ObserverCallback },
+	transitionedCallbacks: { ObserverCallback },
+	-- Replaced rather than changed, so a list being run never shifts. Only set while it has trackers
+	trackers: { Tracker }?,
+	-- Whether attach or subscribe was ever called, for the warning about a missing one
+	hasAttached: boolean,
+	hasSubscribed: boolean,
 }
+
+export type ObserverCallback = (any, Zone, Entity) -> ()
+export type Tracker = (entity: Entity?, destroyedGroupId: number?) -> ()
 
 export type QuickZone = {
 	Zone: ZoneClass,

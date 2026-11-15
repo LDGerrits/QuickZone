@@ -1,26 +1,30 @@
 --!strict
 
--- Observer enter, exit and transition callbacks, in lists keyed by observer id
+-- Observer enter, exit and transition callbacks, group trackers' among them. Only this module writes the entries of
+-- the observers' callback lists
 
-local State = require(script.Parent.State)
+local Entities = require(script.Parent.Entities)
+local Registry = require(script.Parent.Registry)
 local Types = require(script.Parent.Parent.Types)
 
-type CallbackLists = { [number]: { any } }
+-- Entries are blanked to false while firing when disconnected
+type CallbackList = { any }
 
-local entityData = State.entityData
-local enteredLists = State.observerEnteredCallbacks
-local zoneIdToZoneObj = State.zoneIdToZoneObj
+local entityData = Entities.entityData
+local observers = Registry.observers
+local zoneIdToZoneObj = Registry.zoneIdToZoneObj
 
--- How many fires are going on. While any is, a disconnect blanks its entry rather than removing it, so no list
--- shifts under a loop. The last fire to end compacts the lists that were blanked
+local Callbacks = {}
+
+-- While firing, a disconnect blanks its entry so no list shifts under a loop; the last fire compacts
 local firing = 0
-local blanked = {} :: { [{ any }]: true }
+local blanked = {} :: { [CallbackList]: true }
 
 local function withTraceback(err: any): string
 	return debug.traceback(tostring(err), 2)
 end
 
-local function compact(list: { any })
+local function compact(list: CallbackList)
 	local count = 0
 	for _, callback in list do
 		if callback then
@@ -33,11 +37,7 @@ local function compact(list: { any })
 	end
 end
 
-local Callbacks = {}
-
--- Adds a callback to lists[key], returns its disconnect function
-function Callbacks.connect(lists: CallbackLists, key: number, callback: (any, Types.Zone, Types.Entity) -> ()): () -> ()
-	local list = lists[key] :: { any }
+function Callbacks.connect(list: CallbackList, callback: Types.ObserverCallback): () -> ()
 	table.insert(list, callback)
 
 	return function()
@@ -53,40 +53,33 @@ function Callbacks.connect(lists: CallbackLists, key: number, callback: (any, Ty
 	end
 end
 
--- Fires the callbacks in lists[key] for an entity now in zoneId, or out of the observer's zones when nil
+-- One of the observer's lists. zoneId is the entity's new zone, nil for exits
 function Callbacks.fire(
-	lists: CallbackLists,
-	key: number,
+	callbacks: CallbackList,
+	observerId: number,
 	reference: any,
 	zone: Types.Zone,
 	entity: any,
 	safety: boolean,
 	zoneId: number?
 )
-	local callbacks = lists[key]
-	if not callbacks then
-		return
-	end
-
 	firing += 1
 
-	-- Up to the callbacks connected now, as those connected during the event wait for the next one
+	-- Callbacks connected during the event wait for the next one
 	for i = 1, #callbacks do
 		local callback = callbacks[i]
-		-- Disconnected by an earlier one
 		if not callback then
 			continue
 		end
 
 		if i > 1 then
-			-- Stop once an earlier callback moved the entity, as later ones would see this event after the
-			-- next. An entry would then come after its own exit, and never be followed by one
+			-- Stop once a callback moved the entity, or later ones would see an entry after its own exit
 			local data = entityData[entity]
-			local now = if data then data.activeObserverMemberships[key] else nil
+			local now = if data then data.activeObserverMemberships[observerId] else nil
 			if now ~= zoneId then
-				-- Unless an entry moved on to another of the observer's zones, as its zone was destroyed. The
-				-- entity is still inside, so later callbacks get the entry, into the zone it is in now
-				if now == nil or lists ~= enteredLists then
+				-- Unless its zone was destroyed and it moved to another: later callbacks get that entry
+				local observer = observers[observerId]
+				if now == nil or not observer or callbacks ~= observer.enteredCallbacks then
 					break
 				end
 				zoneId = now
@@ -114,8 +107,7 @@ function Callbacks.fire(
 	end
 end
 
--- Runs a callback in its own thread when safe. Unsafe callbacks run directly, but an error is reported instead
--- of thrown, so it can't interrupt the state change that ran it
+-- Unsafe callbacks report errors instead of throwing, so they can't interrupt the state change that ran them
 function Callbacks.call<A...>(callback: (A...) -> ...any, safety: boolean, ...: A...)
 	if safety then
 		task.spawn(callback, ...)
