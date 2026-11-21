@@ -107,10 +107,10 @@ export type InternalGroup<T = any> = Group<T> & Destroyable & {
 }
 
 export type GroupClass = {
-	new: <T>(config: {
-		entities: { T }?,
+	new: (config: {
+		entities: { any }?,
 		autoClean: boolean?,
-	}?) -> Group<T>,
+	}?) -> Group<any>,
 	fromTag: (tag: string) -> Group<Entity>,
 	players: () -> Group<Player>,
 	localPlayer: () -> Group<Player>,
@@ -181,10 +181,12 @@ export type InternalZones = Zones & Destroyable & {
 
 	syncMode: SyncMode,
 	metadata: any?,
-	zones: { [any]: boolean },
+	zones: { [Zone]: boolean },
 	observers: { [any]: boolean },
 	onDestroyObserverCleanups: { [any]: () -> () },
 	onDestroyZoneCleanups: { [any]: () -> () },
+	_addZone: (self: InternalZones, zone: Zone) -> (),
+	_removeZone: (self: InternalZones, zone: Zone) -> (),
 	add: (self: InternalZones, zone: Zone) -> (),
 	remove: (self: InternalZones, zone: Zone) -> (),
 }
@@ -277,9 +279,9 @@ export type Observer<T = any> = {
 }
 
 export type ObserverClass = {
-	new: <T>(
+	new: (
 		config: {
-			groups: { Group<T> }?,
+			groups: { Group<any> }?,
 			zones: { Zone | Zones }?,
 			priority: number?,
 			updateRate: number?,
@@ -287,7 +289,7 @@ export type ObserverClass = {
 			enabled: boolean?,
 			safety: boolean?,
 		}?
-	) -> Observer<T>,
+	) -> Observer<any>,
 }
 
 export type InternalObserver<T = any> = Observer<T> & Destroyable & {

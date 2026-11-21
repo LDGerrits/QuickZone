@@ -55,7 +55,7 @@ local ctx_currentMemberships: { [number]: number }
 local ctx_checkingRate: number? = nil
 local ctx_checkingIndex = 0
 
-local frameBudget = Config.Scheduler.frameBudget
+local frameBudgetSeconds = Config.Scheduler.frameBudgetSeconds
 local autoSyncRate = Config.Scheduler.autoSyncRate
 local autoSyncTimer = 0
 local autoUpdateConnection: RBXScriptConnection?
@@ -66,6 +66,8 @@ local nextBucketIndex = 1
 local bucketLastProcessedIndex = {} :: { [number]: number }
 local BUDGET_CHECK = 32
 local NOWHERE = Vector3.new(0 / 0, 0 / 0, 0 / 0)
+
+local UNCHECKED_VERSION = -1
 
 local STRAT_POS = Config.Strategy.POS
 local STRAT_PRIM = Config.Strategy.PRIM
@@ -259,7 +261,7 @@ local function runTick(dt: number)
 			end
 
 			if shouldCheck and dirtyProfiles[entity] then
-				data.logicVersion = -1
+				data.logicVersion = UNCHECKED_VERSION
 				shouldCheck = false
 			end
 
@@ -329,7 +331,7 @@ local function runTick(dt: number)
 						or not table.find(attached, observerId)
 						or (dirtyProfiles[entity] and not isSubscribed(entity, observerId))
 					then
-						data.logicVersion = -1
+						data.logicVersion = UNCHECKED_VERSION
 						continue
 					end
 
@@ -348,7 +350,7 @@ local function runTick(dt: number)
 				end
 
 				if dirtyProfiles[entity] then
-					data.logicVersion = -1
+					data.logicVersion = UNCHECKED_VERSION
 				end
 			end
 
@@ -367,7 +369,7 @@ local function runTick(dt: number)
 			budgetCheckCountdown -= 1
 			if budgetCheckCountdown == 0 then
 				budgetCheckCountdown = BUDGET_CHECK
-				if (os.clock() - start) > frameBudget then
+				if (os.clock() - start) > frameBudgetSeconds then
 					break
 				end
 			end
@@ -376,7 +378,7 @@ local function runTick(dt: number)
 		bucketLastProcessedIndex[rate] = idx
 		ctx_checkingRate = nil
 
-		if (os.clock() - start) > frameBudget then
+		if (os.clock() - start) > frameBudgetSeconds then
 			break
 		end
 	end
@@ -413,7 +415,8 @@ function Scheduler.update(dt: number?)
 	local step = if type(dt) == 'number' and dt >= 0 then dt else 0
 
 	tickThread = coroutine.running()
-	local ok, trace = xpcall(runTick, debug.traceback, step)
+	-- Cast, as xpcall's type gives the handler's result no place in its returns
+	local ok, trace = xpcall(runTick :: any, debug.traceback :: any, step)
 	tickThread = nil
 	warnedYield = false
 	if not ok then
@@ -450,7 +453,7 @@ end
 
 function Scheduler.setFrameBudget(n: number)
 	Scheduler.checkFrameBudget(n)
-	frameBudget = n
+	frameBudgetSeconds = n
 end
 
 Scheduler.setEnabled(Config.Scheduler.enabled)

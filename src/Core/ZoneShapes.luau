@@ -26,9 +26,9 @@ ZoneShapes.staticSlots = {} :: { [number]: true }
 ZoneShapes.dynamicSlots = {} :: { [number]: true }
 ZoneShapes.shapeCFrames = {} :: { [number]: CFrame }
 ZoneShapes.shapeHalfSizes = {} :: { [number]: Vector3 }
-ZoneShapes.shapeExtents = {} :: { [number]: Vector3 }
+ZoneShapes.shapeFilledHalfSizes = {} :: { [number]: Vector3 }
 ZoneShapes.shapeTypes = {} :: { [number]: number }
-ZoneShapes.shapeParts = {} :: { [number]: BasePart }
+ZoneShapes.shapeParts = {} :: { [number]: BasePart? }
 ZoneShapes.shapePositions = {} :: { [number]: Vector3 }
 ZoneShapes.shapeRights = {} :: { [number]: Vector3 }
 ZoneShapes.shapeUps = {} :: { [number]: Vector3 }
@@ -47,7 +47,7 @@ ZoneShapes.dynamicVersion = 0
 
 local shapeCFrames = ZoneShapes.shapeCFrames
 local shapeHalfSizes = ZoneShapes.shapeHalfSizes
-local shapeExtents = ZoneShapes.shapeExtents
+local shapeFilledHalfSizes = ZoneShapes.shapeFilledHalfSizes
 local shapeTypes = ZoneShapes.shapeTypes
 local shapeParts = ZoneShapes.shapeParts
 local shapePositions = ZoneShapes.shapePositions
@@ -121,7 +121,7 @@ local function deriveWorldShape(slot: number)
 		ZoneChanges.add(changes, boundsMin, boundsMax)
 	end
 
-	shapeExtents[slot] = halfSize
+	shapeFilledHalfSizes[slot] = halfSize
 	shapePositions[slot] = position
 	shapeRights[slot] = right
 	shapeUps[slot] = up
@@ -137,11 +137,13 @@ local function deriveWorldShape(slot: number)
 end
 
 function ZoneShapes.allocateSlot(zoneId: number): number
-	local slot = table.remove(ZoneShapes.freeZoneSlots)
-	if not slot then
-		slot = ZoneShapes.zoneSlotCount + 1
-		ZoneShapes.zoneSlotCount = slot
+	local freed = table.remove(ZoneShapes.freeZoneSlots)
+	if freed then
+		ZoneShapes.zoneSlotIds[freed] = zoneId
+		return freed
 	end
+	local slot = ZoneShapes.zoneSlotCount + 1
+	ZoneShapes.zoneSlotCount = slot
 	ZoneShapes.zoneSlotIds[slot] = zoneId
 	return slot
 end
@@ -246,7 +248,7 @@ function ZoneShapes.remove(slot: number)
 
 	shapeCFrames[slot] = nil
 	shapeHalfSizes[slot] = nil
-	shapeExtents[slot] = nil
+	shapeFilledHalfSizes[slot] = nil
 	shapeTypes[slot] = nil
 	shapeParts[slot] = nil
 	shapePositions[slot] = nil
@@ -284,7 +286,7 @@ function ZoneShapes.containsPoint(slot: number, point: Vector3): boolean
 		shapeRights[slot],
 		shapeUps[slot],
 		shapeBacks[slot],
-		shapeExtents[slot],
+		shapeFilledHalfSizes[slot],
 		shapeType,
 		shapeParts[slot]
 	)
@@ -300,7 +302,7 @@ function ZoneShapes.leavesAtPoint(point: Vector3, hits: { number }): number
 end
 
 local function updateTree(tree: Types.Tree, members: { [number]: any })
-	if tree.membersChanged or not LinearBVH.refit(tree, shapeBoundsMin, shapeBoundsMax) then
+	if tree.membersChanged or not LinearBVH.tryRefit(tree, shapeBoundsMin, shapeBoundsMax) then
 		LinearBVH.build(tree, members, shapeBoundsMin, shapeBoundsMax, shapePositions)
 		tree.membersChanged = false
 	end

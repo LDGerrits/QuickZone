@@ -6,7 +6,7 @@ local TagWatcher = {}
 
 function TagWatcher.watch(
 	tag: string,
-	onChange: (instance: Instance) -> (),
+	onAddedOrMoved: (instance: Instance) -> (),
 	onRemoved: (instance: Instance) -> (),
 	accept: ((instance: Instance) -> boolean)?
 ): () -> ()
@@ -17,9 +17,9 @@ function TagWatcher.watch(
 			return
 		end
 		watching[instance] = instance.AncestryChanged:Connect(function()
-			onChange(instance)
+			onAddedOrMoved(instance)
 		end)
-		onChange(instance)
+		onAddedOrMoved(instance)
 	end
 
 	local function stopWatching(instance: Instance)

@@ -14,7 +14,7 @@ local entityToReference = References.entityToReference
 local referenceToEntity = References.referenceToEntity
 
 function References.isPlayer(x: any): boolean
-	return typeof(x) == 'Instance' and x:IsA('Player')
+	return typeof(x) == 'Instance' and (x :: Instance):IsA('Player')
 end
 
 function References.entityOf(x: any): Types.Entity

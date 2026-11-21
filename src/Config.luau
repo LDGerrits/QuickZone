@@ -18,7 +18,7 @@ Config.Group = {
 Config.Scheduler = {
 	enabled = true,
 
-	frameBudget = 1 / 1000,
+	frameBudgetSeconds = 1 / 1000,
 
 	autoSyncRate = 30,
 }

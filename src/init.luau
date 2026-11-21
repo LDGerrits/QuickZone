@@ -1,8 +1,10 @@
 --!strict
+-- https://github.com/LDGerrits/QuickZone
+-- MIT License, Copyright (c) 2026 Loek Gerrits
 --[=[
 	@class QuickZone
-
-	A high-performance, physics-free spatial query library for Roblox. Maintain 60 FPS with 1M+ zones.
+	A high-performance, physics-free spatial query library for Roblox.
+	Maintain 60 FPS with 1M+ zones.
 ]=]
 
 local RunService = game:GetService('RunService')
@@ -29,7 +31,7 @@ local groups = Registry.groups
 local entityToReference = References.entityToReference
 
 local shapeCFrames = ZoneShapes.shapeCFrames
-local shapeExtents = ZoneShapes.shapeExtents
+local shapeFilledHalfSizes = ZoneShapes.shapeFilledHalfSizes
 local dynamicSlots = ZoneShapes.dynamicSlots
 
 local debugConnection: RBXScriptConnection?
@@ -38,7 +40,7 @@ local debugFolder: Folder?
 type DebugVisual = {
 	adornment: any,
 	shape: Types.ShapeType,
-	zone: Types.Zone,
+	zone: Types.InternalZone,
 }
 
 local debugVisuals = {} :: { [number]: DebugVisual }
@@ -307,32 +309,31 @@ function QuickZone:visualize(enabled: boolean): QuickZone
 	debugFolder = newDebugFolder
 
 	local function getOrCreateVisual(slot: number): DebugVisual
-		local visual = debugVisuals[slot]
 		local zone = zoneSlotToZoneObj[slot]
-		local shape = zone:getShape()
+		local shape: Types.ShapeType = zone:getShape()
 
-		if visual and (visual.shape ~= shape or visual.zone ~= zone) then
+		local visual = debugVisuals[slot]
+		if visual then
+			if visual.shape == shape and visual.zone == zone then
+				return visual
+			end
 			visual.adornment:Destroy()
-			debugVisuals[slot] = nil
-			visual = nil
 		end
 
-		if not visual then
-			local className = if shape == 'Ball'
-				then 'SphereHandleAdornment'
-				elseif shape == 'Cylinder' then 'CylinderHandleAdornment'
-				else 'BoxHandleAdornment'
-			local adornment: any = Instance.new(className :: any)
-			adornment.Name = 'Zone_' .. zone:getId()
-			adornment.Adornee = workspace.Terrain
-			adornment.Transparency = Config.Debug.transparency
-			adornment.AlwaysOnTop = true
-			adornment.ZIndex = 1
-			adornment.Parent = debugFolder
-			visual = { adornment = adornment, shape = shape, zone = zone }
-			debugVisuals[slot] = visual
-		end
-		return visual
+		local className = if shape == 'Ball'
+			then 'SphereHandleAdornment'
+			elseif shape == 'Cylinder' then 'CylinderHandleAdornment'
+			else 'BoxHandleAdornment'
+		local adornment: any = Instance.new(className :: any)
+		adornment.Name = 'Zone_' .. zone:getId()
+		adornment.Adornee = workspace.Terrain
+		adornment.Transparency = Config.Debug.transparency
+		adornment.AlwaysOnTop = true
+		adornment.ZIndex = 1
+		adornment.Parent = debugFolder
+		local newVisual: DebugVisual = { adornment = adornment, shape = shape, zone = zone }
+		debugVisuals[slot] = newVisual
+		return newVisual
 	end
 
 	local loopEvent: RBXScriptSignal<number> = RunService:IsClient() and RunService.PreRender or RunService.Heartbeat
@@ -341,7 +342,7 @@ function QuickZone:visualize(enabled: boolean): QuickZone
 		for slot, cframe in shapeCFrames do
 			local visual = getOrCreateVisual(slot)
 			local box = visual.adornment
-			local halfSize = shapeExtents[slot]
+			local halfSize = shapeFilledHalfSizes[slot]
 			local size = halfSize * 2
 
 			local isActive = slotObservers[slot] ~= nil
@@ -377,8 +378,8 @@ function QuickZone:visualize(enabled: boolean): QuickZone
 	return self
 end
 
-for name, method in WorldQueries do
+for name, method in WorldQueries :: any do
 	(QuickZone :: any)[name] = method
 end
 
-return QuickZone
+return QuickZone :: Types.QuickZone
