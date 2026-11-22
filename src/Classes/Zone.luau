@@ -28,8 +28,7 @@ local Log = require(script.Parent.Parent.Utils.Log)
 local SyncMode = require(script.Parent.Parent.Utils.SyncMode)
 local ZoneContainers = require(script.Parent.ZoneContainers)
 
-local shapeCFrames = ZoneShapes.shapeCFrames
-local shapeHalfSizes = ZoneShapes.shapeHalfSizes
+local shapePositions = ZoneShapes.shapePositions
 local shapeTypes = ZoneShapes.shapeTypes
 
 local BLOCK_SHAPE_VALUE = Geometry.BLOCK_SHAPE_VALUE
@@ -98,8 +97,15 @@ local function resolveShape(zoneId: number, shapeType: number, part: BasePart?):
 	return shapeType, part
 end
 
+local function setMeshRequested(zone: Types.InternalZone, shapeType: number)
+	local requested = shapeType == MESH_SHAPE_VALUE
+	if requested ~= (zone.meshRequested == true) then
+		zone.meshRequested = if requested then true else nil
+	end
+end
+
 local function applyShape(zone: Types.InternalZone, shapeType: number)
-	zone.requestedShapeType = shapeType
+	setMeshRequested(zone, shapeType)
 	ZoneShapes.setShape(zone.slot, resolveShape(zone.id, shapeType, asQueryablePart(zone.reference)))
 end
 
@@ -162,13 +168,15 @@ local function followReference(zone: Types.InternalZone)
 end
 
 local function syncModeOf(zone: Types.InternalZone): Types.SyncMode
-	return SyncMode.of(ZoneShapes.isDynamic(zone.slot), zone.autoSync)
+	return SyncMode.of(ZoneShapes.isDynamic(zone.slot), zone.autoSync == true)
 end
 
 local function setSyncMode(zone: Types.InternalZone, mode: Types.SyncMode)
 	local autoSync = mode == 'synced'
-	local syncChanged = zone.autoSync ~= autoSync
-	zone.autoSync = autoSync
+	local syncChanged = (zone.autoSync == true) ~= autoSync
+	if syncChanged then
+		zone.autoSync = if autoSync then true else nil
+	end
 	Wiring.setZoneDynamic(zone.slot, mode ~= 'static')
 	if syncChanged then
 		followReference(zone)
@@ -213,12 +221,17 @@ local function newZoneInternal(
 	-- Writing even nil to a missing field adds a slot, so fields are set only when they hold something
 	local self: Types.InternalZone = setmetatable({
 		id = id,
-		phase = 'alive',
-		requestedShapeType = shapeType,
-		reference = reference,
-		metadata = metadata,
-		autoSync = false,
+		slot = 0,
 	}, Zone) :: any
+	if shapeType == MESH_SHAPE_VALUE then
+		self.meshRequested = true
+	end
+	if reference ~= nil then
+		self.reference = reference
+	end
+	if metadata ~= nil then
+		self.metadata = metadata
+	end
 	Wiring.addZone(self, isDynamic, cframe, size * 0.5, resolvedType, part)
 
 	if autoSync then
@@ -362,7 +375,7 @@ function Zone.setReference(self: Types.InternalZone, reference: (BasePart | Atta
 	checkReference(reference)
 	self.reference = reference
 
-	if self.requestedShapeType == MESH_SHAPE_VALUE then
+	if self.meshRequested then
 		applyShape(self, MESH_SHAPE_VALUE)
 	end
 
@@ -394,8 +407,9 @@ function Zone.sync(self: Types.InternalZone): Types.Zone
 	end
 
 	if reference:IsA('BasePart') then
-		self.requestedShapeType = getShapeEnumValue(reference)
-		local shapeType, part = resolveShape(self.id, self.requestedShapeType, reference)
+		local requested = getShapeEnumValue(reference)
+		setMeshRequested(self, requested)
+		local shapeType, part = resolveShape(self.id, requested, reference)
 		ZoneShapes.set(self.slot, reference.CFrame, reference.ExtentsSize * 0.5, shapeType, part)
 	elseif reference:IsA('Attachment') or reference:IsA('Bone') then
 		ZoneShapes.setCFrame(self.slot, reference.WorldCFrame)
@@ -437,7 +451,9 @@ end
 	@return Zone
 ]=]
 function Zone.setCFrame(self: Types.InternalZone, cf: CFrame): Types.Zone
-	checkType('cframe', 'CFrame', cf)
+	if typeof(cf) ~= 'CFrame' then
+		checkType('cframe', 'CFrame', cf)
+	end
 	ZoneShapes.setCFrame(self.slot, cf)
 	return self
 end
@@ -457,7 +473,7 @@ end
 ]=]
 function Zone.setPosition(self: Types.InternalZone, pos: Vector3): Types.Zone
 	checkType('position', 'Vector3', pos)
-	return self:setCFrame(shapeCFrames[self.slot].Rotation + pos)
+	return self:setCFrame(ZoneShapes.cframeOf(self.slot).Rotation + pos)
 end
 
 --[=[ 
@@ -548,7 +564,7 @@ end
 	@return Vector3
 ]=]
 function Zone.getPosition(self: Types.InternalZone): Vector3
-	return shapeCFrames[self.slot].Position
+	return shapePositions[self.slot]
 end
 
 --[=[
@@ -559,7 +575,7 @@ end
 	@return CFrame
 ]=]
 function Zone.getCFrame(self: Types.InternalZone): CFrame
-	return shapeCFrames[self.slot]
+	return ZoneShapes.cframeOf(self.slot)
 end
 
 --[=[
@@ -570,7 +586,7 @@ end
 	@return Vector3
 ]=]
 function Zone.getSize(self: Types.InternalZone): Vector3
-	return shapeHalfSizes[self.slot] * 2
+	return ZoneShapes.rawHalfSizeOf(self.slot) * 2
 end
 
 --[=[ 

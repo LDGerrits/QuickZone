@@ -72,10 +72,10 @@ function Invariants.check(): string?
 		if zoneIds[zone.id] ~= zone then
 			problem(`slot {slot} holds zone {zone.id}, which is not registered by id`)
 		end
-		local static = ZoneShapes.staticSlots[slot] == true
-		local dynamic = ZoneShapes.dynamicSlots[slot] == true
-		if static == dynamic then
-			problem(`slot {slot} is static {static} and dynamic {dynamic}`)
+	end
+	for slot in ZoneShapes.dynamicSlots do
+		if not zoneSlots[slot] then
+			problem(`slot {slot} is dynamic but holds no zone`)
 		end
 	end
 	if count(ZoneShapes.zoneSlotIds) ~= count(zoneSlots) then
@@ -111,6 +111,19 @@ function Invariants.check(): string?
 		local sole = if #attached == 1 then attached[1] else nil
 		if Links.slotSoleObserver[slot] ~= sole then
 			problem(`slot {slot} caches sole observer {Links.slotSoleObserver[slot]}, expected {sole}`)
+		end
+		if (sole ~= nil) ~= rawequal(attached, Links.soleLists[attached[1]]) then
+			problem(
+				`slot {slot} has a list of {#attached} that is {if sole then 'not ' else ''}its observer's shared list`
+			)
+		end
+	end
+	for observerId, list in Links.soleLists do
+		if not observers[observerId] then
+			problem(`observer {observerId} has a shared list after it was destroyed`)
+		end
+		if #list ~= 1 or list[1] ~= observerId or not table.isfrozen(list) then
+			problem(`observer {observerId} has a shared list that changed`)
 		end
 	end
 	for slot in Links.slotSoleObserver do

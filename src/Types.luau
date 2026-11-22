@@ -36,17 +36,25 @@ export type Entity = Player | BasePart | Model | Camera | Attachment | Bone | En
 
 export type Phase = 'alive' | 'destroying' | 'dead'
 
-export type Destroyable = { phase: Phase, onDestroyCallbacks: { () -> () }? }
+export type Destroyable = { phase: Phase?, onDestroyCallbacks: { () -> () }? }
 
 export type SyncMode = 'static' | 'dynamic' | 'synced'
+
+export type TreeUpdate = 'none' | 'refit' | 'rebuild'
+
+export type LeafBoxes = {
+	min: { [number]: Vector3 },
+	max: { [number]: Vector3 },
+	centers: { [number]: Vector3 },
+	halfSizes: { [number]: Vector3 },
+}
 
 export type Tree = {
 	buffer: buffer,
 	count: number,
 	cost: number,
 	refitSkips: number,
-	pending: boolean,
-	membersChanged: boolean,
+	pendingUpdate: TreeUpdate,
 }
 
 export type ChangeSlot = {
@@ -79,6 +87,9 @@ export type EntityData = {
 	lastPosition: Vector3,
 	staticVersion: number,
 	dynamicVersion: number,
+	clearCenter: Vector3,
+	clearRadius: number,
+	soleObserver: number?,
 }
 
 export type Group<T = any> = {
@@ -148,10 +159,10 @@ export type InternalZone = Zone & Destroyable & {
 
 	id: number,
 	slot: number,
-	requestedShapeType: number,
+	meshRequested: true?,
 	reference: (Attachment | BasePart | Bone)?,
 	metadata: any?,
-	autoSync: boolean,
+	autoSync: true?,
 	syncConnections: { RBXScriptConnection }?,
 }
 

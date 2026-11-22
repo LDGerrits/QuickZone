@@ -15,18 +15,21 @@ local EMPTY_MAX = -EMPTY_MIN
 
 local getBounds = Geometry.getBounds
 local queryPoint = LinearBVH.queryPoint
+local clearRadius = LinearBVH.clearRadius
 local isPointInShape = Geometry.isPointInShape
+
+local INV_SQRT3 = 1 / math.sqrt(3)
+-- Kept off every clear radius, so float rounding at a zone's face can't put a point on the wrong side
+local CLEAR_MARGIN = 1e-3
 
 local ZoneShapes = {}
 
 ZoneShapes.zoneSlotCount = 0
 ZoneShapes.freeZoneSlots = {} :: { number }
 ZoneShapes.zoneSlotIds = {} :: { [number]: number }
-ZoneShapes.staticSlots = {} :: { [number]: true }
 ZoneShapes.dynamicSlots = {} :: { [number]: true }
-ZoneShapes.shapeCFrames = {} :: { [number]: CFrame }
-ZoneShapes.shapeHalfSizes = {} :: { [number]: Vector3 }
 ZoneShapes.shapeFilledHalfSizes = {} :: { [number]: Vector3 }
+ZoneShapes.shapeHalfSizes = {} :: { [number]: Vector3 }
 ZoneShapes.shapeTypes = {} :: { [number]: number }
 ZoneShapes.shapeParts = {} :: { [number]: BasePart? }
 ZoneShapes.shapePositions = {} :: { [number]: Vector3 }
@@ -35,17 +38,18 @@ ZoneShapes.shapeUps = {} :: { [number]: Vector3 }
 ZoneShapes.shapeBacks = {} :: { [number]: Vector3 }
 ZoneShapes.shapeBoundsMin = {} :: { [number]: Vector3 }
 ZoneShapes.shapeBoundsMax = {} :: { [number]: Vector3 }
-ZoneShapes.shapeAxisAligned = {} :: { [number]: boolean }
 ZoneShapes.treeExact = {} :: { [number]: boolean }
-ZoneShapes.staleSlots = {} :: { [number]: true }
+ZoneShapes.staleSlots = {} :: { [number]: boolean }
 ZoneShapes.staticChanges = ZoneChanges.new()
 ZoneShapes.dynamicChanges = ZoneChanges.new()
 ZoneShapes.staticTree = LinearBVH.new()
+ZoneShapes.recentTree = LinearBVH.new()
 ZoneShapes.dynamicTree = LinearBVH.new()
 ZoneShapes.staticVersion = 0
 ZoneShapes.dynamicVersion = 0
+ZoneShapes.dynamicChurn = false
 
-local shapeCFrames = ZoneShapes.shapeCFrames
+local zoneSlotIds = ZoneShapes.zoneSlotIds
 local shapeHalfSizes = ZoneShapes.shapeHalfSizes
 local shapeFilledHalfSizes = ZoneShapes.shapeFilledHalfSizes
 local shapeTypes = ZoneShapes.shapeTypes
@@ -56,15 +60,33 @@ local shapeUps = ZoneShapes.shapeUps
 local shapeBacks = ZoneShapes.shapeBacks
 local shapeBoundsMin = ZoneShapes.shapeBoundsMin
 local shapeBoundsMax = ZoneShapes.shapeBoundsMax
-local shapeAxisAligned = ZoneShapes.shapeAxisAligned
 local treeExact = ZoneShapes.treeExact
 local staleSlots = ZoneShapes.staleSlots
-local staticSlots = ZoneShapes.staticSlots
 local dynamicSlots = ZoneShapes.dynamicSlots
 local dynamicTree = ZoneShapes.dynamicTree
 local staticTree = ZoneShapes.staticTree
+local recentTree = ZoneShapes.recentTree
 local staticChanges = ZoneShapes.staticChanges
 local dynamicChanges = ZoneShapes.dynamicChanges
+local leafBoxes: Types.LeafBoxes = {
+	min = shapeBoundsMin,
+	max = shapeBoundsMax,
+	centers = shapePositions,
+	halfSizes = shapeFilledHalfSizes,
+}
+
+-- Whether staleSlots may hold a slot. next() on a large emptied table scans every free node, so hot paths read this.
+local hasStale = false
+
+local staticCount = 0
+local recentStaticSlots = {} :: { [number]: true }
+local recentCount = 0
+local heldSlots = {} :: { number }
+
+local RECENT_FROM = 256
+local REBUILD_SHARE = 8
+local MIN_REBUILD_LIMIT = 32
+local RELEASE_SCRATCH_FROM = 65536
 
 local function isAxis(direction: Vector3): boolean
 	local magnitude = vector.abs(direction)
@@ -75,14 +97,57 @@ local function changesOf(isDynamic: boolean): Types.ZoneChanges
 	return if isDynamic then dynamicChanges else staticChanges
 end
 
-local function treeOf(isDynamic: boolean): Types.Tree
-	return if isDynamic then dynamicTree else staticTree
+local function requestRefit(tree: Types.Tree)
+	if tree.pendingUpdate == 'none' then
+		tree.pendingUpdate = 'refit'
+	end
 end
 
-local function markMembersChanged(isDynamic: boolean)
-	local tree = treeOf(isDynamic)
-	tree.pending = true
-	tree.membersChanged = true
+local function requestRebuild(tree: Types.Tree)
+	tree.pendingUpdate = 'rebuild'
+end
+
+local function staticTreeCount(): number
+	return staticCount - recentCount
+end
+
+local function rebuildLimit(): number
+	return math.max(MIN_REBUILD_LIMIT, staticTreeCount() // REBUILD_SHARE)
+end
+
+local function addStatic(slot: number)
+	local useRecent = staticTreeCount() >= RECENT_FROM
+		and staticTree.pendingUpdate ~= 'rebuild'
+		and recentCount < rebuildLimit()
+	staticCount += 1
+	if useRecent then
+		recentStaticSlots[slot] = true
+		recentCount += 1
+		requestRebuild(recentTree)
+	else
+		requestRebuild(staticTree)
+	end
+end
+
+local function removeStatic(slot: number): boolean
+	if shapeTypes[slot] == nil or dynamicSlots[slot] then
+		return false
+	end
+	staticCount -= 1
+
+	if recentStaticSlots[slot] then
+		recentStaticSlots[slot] = nil
+		recentCount -= 1
+		requestRebuild(recentTree)
+		return false
+	elseif staticTree.pendingUpdate == 'rebuild' then
+		return false
+	end
+
+	if #heldSlots + 1 >= rebuildLimit() then
+		requestRebuild(staticTree)
+	end
+	return true
 end
 
 local function extentsOf(halfSize: Vector3, shapeType: number): Vector3
@@ -97,43 +162,110 @@ local function extentsOf(halfSize: Vector3, shapeType: number): Vector3
 	return extents
 end
 
-local function deriveWorldShape(slot: number)
+local function partsOf(cframe: CFrame): (Vector3, Vector3, Vector3, Vector3)
+	local x, y, z, r00, r01, r02, r10, r11, r12, r20, r21, r22 = cframe:GetComponents()
+	return Vector3.new(x, y, z), Vector3.new(r00, r10, r20), Vector3.new(r01, r11, r21), Vector3.new(r02, r12, r22)
+end
+
+function ZoneShapes.cframeOf(slot: number): CFrame
+	local p, r, u, b = shapePositions[slot], shapeRights[slot], shapeUps[slot], shapeBacks[slot]
+	return CFrame.new(p.X, p.Y, p.Z, r.X, u.X, b.X, r.Y, u.Y, b.Y, r.Z, u.Z, b.Z)
+end
+
+local function rawHalfSizeOf(slot: number): Vector3
+	return shapeHalfSizes[slot] or shapeFilledHalfSizes[slot]
+end
+ZoneShapes.rawHalfSizeOf = rawHalfSizeOf
+
+-- Most zones have no part, and writing nil to a missing key still adds one
+local function setPart(slot: number, part: BasePart?)
+	if part ~= nil or shapeParts[slot] ~= nil then
+		shapeParts[slot] = part
+	end
+end
+
+local function boundsOf(slot: number): (Vector3, Vector3)
+	local min = shapeBoundsMin[slot]
+	if min then
+		return min, shapeBoundsMax[slot]
+	end
+	local position, halfSize = shapePositions[slot], shapeFilledHalfSizes[slot]
+	return position - halfSize, position + halfSize
+end
+
+local function isAxisAligned(slot: number): boolean
+	return shapeTypes[slot] == BLOCK_SHAPE_VALUE
+		and isAxis(shapeRights[slot])
+		and isAxis(shapeUps[slot])
+		and isAxis(shapeBacks[slot])
+end
+
+local function deriveWorldShape(
+	slot: number,
+	rawHalfSize: Vector3,
+	position: Vector3,
+	right: Vector3,
+	up: Vector3,
+	back: Vector3
+)
 	local isDynamic = dynamicSlots[slot] == true
 	local shapeType = shapeTypes[slot]
-	local halfSize = extentsOf(shapeHalfSizes[slot], shapeType)
+	local halfSize = extentsOf(rawHalfSize, shapeType)
 
-	local x, y, z, r00, r01, r02, r10, r11, r12, r20, r21, r22 = shapeCFrames[slot]:GetComponents()
-	local position = Vector3.new(x, y, z)
-	local right = Vector3.new(r00, r10, r20)
-	local up = Vector3.new(r01, r11, r21)
-	local back = Vector3.new(r02, r12, r22)
-	local boundsMin, boundsMax = getBounds(position, right, up, back, halfSize)
+	local unrotated = right.Y == 0
+		and right.Z == 0
+		and up.X == 0
+		and up.Z == 0
+		and back.X == 0
+		and back.Y == 0
+		and math.abs(right.X) == 1
+		and math.abs(up.Y) == 1
+		and math.abs(back.Z) == 1
+	local boundsMin, boundsMax
+	local keepBounds = true
+	if unrotated and halfSize.X < math.huge and halfSize.Y < math.huge and halfSize.Z < math.huge then
+		boundsMin, boundsMax = position - halfSize, position + halfSize
+		keepBounds = false
+	else
+		boundsMin, boundsMax = getBounds(position, right, up, back, halfSize)
+	end
 	if boundsMin ~= boundsMin or boundsMax ~= boundsMax then
 		boundsMin, boundsMax = EMPTY_MIN, EMPTY_MAX
+		keepBounds = true
 	end
 
 	local changes = changesOf(isDynamic)
 	if not changes.all then
-		local oldMin = shapeBoundsMin[slot]
-		if oldMin then
-			ZoneChanges.add(changes, oldMin, shapeBoundsMax[slot])
+		if shapePositions[slot] then
+			ZoneChanges.add(changes, boundsOf(slot))
 		end
 		ZoneChanges.add(changes, boundsMin, boundsMax)
 	end
 
 	shapeFilledHalfSizes[slot] = halfSize
+	-- Writing nil to a missing key still adds one, so only a slot that has a raw size gets it cleared
+	if rawHalfSize ~= halfSize then
+		shapeHalfSizes[slot] = rawHalfSize
+	elseif shapeHalfSizes[slot] then
+		shapeHalfSizes[slot] = nil
+	end
 	shapePositions[slot] = position
 	shapeRights[slot] = right
 	shapeUps[slot] = up
 	shapeBacks[slot] = back
-	shapeBoundsMin[slot] = boundsMin
-	shapeBoundsMax[slot] = boundsMax
-	shapeAxisAligned[slot] = shapeType == BLOCK_SHAPE_VALUE and isAxis(right) and isAxis(up) and isAxis(back)
+	if keepBounds then
+		shapeBoundsMin[slot] = boundsMin
+		shapeBoundsMax[slot] = boundsMax
+	elseif shapeBoundsMin[slot] then
+		shapeBoundsMin[slot] = nil
+		shapeBoundsMax[slot] = nil
+	end
 
 	treeExact[slot] = nil
-	staleSlots[slot] = true
+	staleSlots[slot] = shapeType == BLOCK_SHAPE_VALUE and (unrotated or (isAxis(right) and isAxis(up) and isAxis(back)))
+	hasStale = true
 
-	treeOf(isDynamic).pending = true
+	requestRefit(if isDynamic then dynamicTree elseif recentStaticSlots[slot] then recentTree else staticTree)
 end
 
 function ZoneShapes.allocateSlot(zoneId: number): number
@@ -158,50 +290,74 @@ function ZoneShapes.add(
 )
 	if isDynamic then
 		dynamicSlots[slot] = true
+		requestRebuild(dynamicTree)
 	else
-		staticSlots[slot] = true
+		addStatic(slot)
 	end
-	markMembersChanged(isDynamic)
 
-	shapeCFrames[slot] = cframe
-	shapeHalfSizes[slot] = halfSize
 	shapeTypes[slot] = shapeType
-	shapeParts[slot] = part
-	deriveWorldShape(slot)
+	setPart(slot, part)
+	deriveWorldShape(slot, halfSize, partsOf(cframe))
+end
+
+-- Whether the slot already has this CFrame. Vector3 and CFrame both compare exactly, so this agrees with ==.
+local function hasCFrame(slot: number, position: Vector3, right: Vector3, up: Vector3, back: Vector3): boolean
+	return shapePositions[slot] == position
+		and shapeRights[slot] == right
+		and shapeUps[slot] == up
+		and shapeBacks[slot] == back
 end
 
 function ZoneShapes.set(slot: number, cframe: CFrame, halfSize: Vector3, shapeType: number, part: BasePart?)
 	-- A late property signal can write to a removed zone
-	if not shapeCFrames[slot] then
+	if not shapeTypes[slot] then
 		return
 	end
 
+	local position, right, up, back = partsOf(cframe)
 	if
-		shapeCFrames[slot] == cframe
-		and shapeHalfSizes[slot] == halfSize
+		hasCFrame(slot, position, right, up, back)
+		and rawHalfSizeOf(slot) == halfSize
 		and shapeTypes[slot] == shapeType
 		and shapeParts[slot] == part
 	then
 		return
 	end
 
-	shapeCFrames[slot] = cframe
-	shapeHalfSizes[slot] = halfSize
 	shapeTypes[slot] = shapeType
-	shapeParts[slot] = part
-	deriveWorldShape(slot)
+	setPart(slot, part)
+	deriveWorldShape(slot, halfSize, position, right, up, back)
 end
 
 function ZoneShapes.setCFrame(slot: number, cframe: CFrame)
-	ZoneShapes.set(slot, cframe, shapeHalfSizes[slot], shapeTypes[slot], shapeParts[slot])
+	if not shapeTypes[slot] then
+		return
+	end
+	local position, right, up, back = partsOf(cframe)
+	if hasCFrame(slot, position, right, up, back) then
+		return
+	end
+	deriveWorldShape(slot, rawHalfSizeOf(slot), position, right, up, back)
+end
+
+local function setSizeAndShape(slot: number, halfSize: Vector3, shapeType: number, part: BasePart?)
+	if not shapeTypes[slot] then
+		return
+	end
+	if rawHalfSizeOf(slot) == halfSize and shapeTypes[slot] == shapeType and shapeParts[slot] == part then
+		return
+	end
+	shapeTypes[slot] = shapeType
+	setPart(slot, part)
+	deriveWorldShape(slot, halfSize, shapePositions[slot], shapeRights[slot], shapeUps[slot], shapeBacks[slot])
 end
 
 function ZoneShapes.setHalfSize(slot: number, halfSize: Vector3)
-	ZoneShapes.set(slot, shapeCFrames[slot], halfSize, shapeTypes[slot], shapeParts[slot])
+	setSizeAndShape(slot, halfSize, shapeTypes[slot], shapeParts[slot])
 end
 
 function ZoneShapes.setShape(slot: number, shapeType: number, part: BasePart?)
-	ZoneShapes.set(slot, shapeCFrames[slot], shapeHalfSizes[slot], shapeType, part)
+	setSizeAndShape(slot, rawHalfSizeOf(slot), shapeType, part)
 end
 
 function ZoneShapes.isDynamic(slot: number): boolean
@@ -214,27 +370,28 @@ function ZoneShapes.setDynamic(slot: number, isDynamic: boolean)
 	end
 
 	if isDynamic then
-		staticSlots[slot] = nil
+		if removeStatic(slot) then
+			requestRebuild(staticTree)
+		end
 		dynamicSlots[slot] = true
 	else
 		dynamicSlots[slot] = nil
-		staticSlots[slot] = true
+		addStatic(slot)
 	end
-	markMembersChanged(true)
-	markMembersChanged(false)
-	staleSlots[slot] = true
+	requestRebuild(dynamicTree)
+	staleSlots[slot] = isAxisAligned(slot)
+	hasStale = true
 
-	local min = shapeBoundsMin[slot]
-	if min then
-		ZoneChanges.add(staticChanges, min, shapeBoundsMax[slot])
-		ZoneChanges.add(dynamicChanges, min, shapeBoundsMax[slot])
+	if shapePositions[slot] then
+		local min, max = boundsOf(slot)
+		ZoneChanges.add(staticChanges, min, max)
+		ZoneChanges.add(dynamicChanges, min, max)
 	end
 end
 
 function ZoneShapes.touch(slot: number)
-	local min = shapeBoundsMin[slot]
-	if min then
-		ZoneChanges.add(changesOf(dynamicSlots[slot] == true), min, shapeBoundsMax[slot])
+	if shapePositions[slot] then
+		ZoneChanges.add(changesOf(dynamicSlots[slot] == true), boundsOf(slot))
 	end
 end
 
@@ -242,36 +399,33 @@ function ZoneShapes.remove(slot: number)
 	local isDynamic = dynamicSlots[slot] == true
 	ZoneShapes.touch(slot)
 
-	staticSlots[slot] = nil
-	dynamicSlots[slot] = nil
-	markMembersChanged(isDynamic)
+	local holdSlot = false
+	if isDynamic then
+		dynamicSlots[slot] = nil
+		requestRebuild(dynamicTree)
+	else
+		holdSlot = removeStatic(slot)
+	end
 
-	shapeCFrames[slot] = nil
-	shapeHalfSizes[slot] = nil
+	if shapeHalfSizes[slot] then
+		shapeHalfSizes[slot] = nil
+	end
 	shapeFilledHalfSizes[slot] = nil
 	shapeTypes[slot] = nil
-	shapeParts[slot] = nil
+	setPart(slot, nil)
 	shapePositions[slot] = nil
 	shapeRights[slot] = nil
 	shapeUps[slot] = nil
 	shapeBacks[slot] = nil
-	shapeBoundsMin[slot] = nil
-	shapeBoundsMax[slot] = nil
-	shapeAxisAligned[slot] = nil
+	if shapeBoundsMin[slot] then
+		shapeBoundsMin[slot] = nil
+		shapeBoundsMax[slot] = nil
+	end
 	treeExact[slot] = nil
 	staleSlots[slot] = nil
 
 	ZoneShapes.zoneSlotIds[slot] = nil
-	table.insert(ZoneShapes.freeZoneSlots, slot)
-end
-
-local function markBuilt(slots: { [number]: any })
-	for slot in staleSlots do
-		if slots[slot] then
-			treeExact[slot] = shapeAxisAligned[slot]
-			staleSlots[slot] = nil
-		end
-	end
+	table.insert(if holdSlot then heldSlots else ZoneShapes.freeZoneSlots, slot)
 end
 
 function ZoneShapes.containsPoint(slot: number, point: Vector3): boolean
@@ -292,38 +446,134 @@ function ZoneShapes.containsPoint(slot: number, point: Vector3): boolean
 	)
 end
 
+local function leafRadius(
+	slot: number,
+	point: Vector3,
+	minX: number,
+	minY: number,
+	minZ: number,
+	maxX: number,
+	maxY: number,
+	maxZ: number
+): number
+	if zoneSlotIds[slot] == nil then
+		return math.huge
+	elseif treeExact[slot] then
+		local px, py, pz = point.X, point.Y, point.Z
+		return math.min(px - minX, maxX - px, py - minY, maxY - py, pz - minZ, maxZ - pz)
+	end
+
+	local shapeType = shapeTypes[slot]
+	if shapeType == BALL_SHAPE_VALUE then
+		local offset = point - shapePositions[slot]
+		return math.abs(shapeFilledHalfSizes[slot].X - math.sqrt(vector.dot(offset, offset))) * INV_SQRT3
+	elseif shapeType == BLOCK_SHAPE_VALUE then
+		local offset = point - shapePositions[slot]
+		local half = shapeFilledHalfSizes[slot]
+		local localPoint = vector.abs(
+			Vector3.new(
+				vector.dot(offset, shapeRights[slot]),
+				vector.dot(offset, shapeUps[slot]),
+				vector.dot(offset, shapeBacks[slot])
+			)
+		)
+		if vector.min(localPoint, half) == localPoint then
+			local inside = half - localPoint
+			return math.min(inside.X, inside.Y, inside.Z) * INV_SQRT3
+		end
+		local outside = vector.max(localPoint - half, Vector3.zero)
+		return math.sqrt(vector.dot(outside, outside)) * INV_SQRT3
+	end
+
+	return 0
+end
+
+--[=[
+	The half-width of a cube around point inside which every zone in the trees gives the same answer as at point, up to
+	maxRadius; 0 if there is none or a zone changed since the trees were built.
+]=]
+function ZoneShapes.clearRadius(point: Vector3, maxRadius: number, useStatic: boolean, useDynamic: boolean): number
+	if hasStale then
+		return 0
+	end
+
+	local radius = maxRadius
+	if useDynamic then
+		radius = clearRadius(dynamicTree, point, radius, leafRadius)
+	end
+	if useStatic and radius > 0 then
+		radius = clearRadius(staticTree, point, radius, leafRadius)
+		if radius > 0 and recentTree.count > 0 then
+			radius = clearRadius(recentTree, point, radius, leafRadius)
+		end
+	end
+
+	radius -= CLEAR_MARGIN
+	return if radius > 0 then radius else 0
+end
+
 function ZoneShapes.leafContainsPoint(slot: number, point: Vector3): boolean
 	return treeExact[slot] == true or ZoneShapes.containsPoint(slot, point)
 end
 
 function ZoneShapes.leavesAtPoint(point: Vector3, hits: { number }): number
 	local hitCount = queryPoint(dynamicTree, point, hits, 0)
-	return queryPoint(staticTree, point, hits, hitCount)
+	hitCount = queryPoint(staticTree, point, hits, hitCount)
+	return queryPoint(recentTree, point, hits, hitCount)
 end
 
 local function updateTree(tree: Types.Tree, members: { [number]: any })
-	if tree.membersChanged or not LinearBVH.tryRefit(tree, shapeBoundsMin, shapeBoundsMax) then
-		LinearBVH.build(tree, members, shapeBoundsMin, shapeBoundsMax, shapePositions)
-		tree.membersChanged = false
+	if tree.pendingUpdate == 'rebuild' or not LinearBVH.tryRefit(tree, leafBoxes) then
+		LinearBVH.build(tree, members, leafBoxes)
 	end
-	tree.pending = false
-	markBuilt(members)
+	tree.pendingUpdate = 'none'
 end
 
 function ZoneShapes.rebuildTrees()
-	if dynamicTree.pending then
+	if dynamicTree.pendingUpdate ~= 'none' then
 		updateTree(dynamicTree, dynamicSlots)
 	end
 
-	if staticTree.pending then
-		updateTree(staticTree, staticSlots)
+	if staticTree.pendingUpdate == 'refit' and (#heldSlots > 0 or not LinearBVH.tryRefit(staticTree, leafBoxes)) then
+		requestRebuild(staticTree)
+	end
+	if staticTree.pendingUpdate == 'rebuild' then
+		table.clear(recentStaticSlots)
+		recentCount = 0
+		requestRebuild(recentTree)
+		local freeZoneSlots = ZoneShapes.freeZoneSlots
+		for _, slot in heldSlots do
+			table.insert(freeZoneSlots, slot)
+		end
+		table.clear(heldSlots)
+		LinearBVH.build(staticTree, zoneSlotIds, leafBoxes, dynamicSlots)
+		if staticTree.count >= RELEASE_SCRATCH_FROM then
+			LinearBVH.releaseScratch()
+		end
+	end
+	staticTree.pendingUpdate = 'none'
+
+	if recentTree.pendingUpdate ~= 'none' then
+		updateTree(recentTree, recentStaticSlots)
 	end
 
+	if hasStale then
+		for slot, aligned in staleSlots do
+			treeExact[slot] = aligned
+			staleSlots[slot] = nil
+		end
+		hasStale = false
+	end
+
+	local dynamicAll = dynamicChanges.all
 	if ZoneChanges.commit(dynamicChanges, ZoneShapes.dynamicVersion + 1, (dynamicTree.count + 1) // 2) then
 		ZoneShapes.dynamicVersion += 1
+		ZoneShapes.dynamicChurn = dynamicAll
+	else
+		ZoneShapes.dynamicChurn = false
 	end
 
-	if ZoneChanges.commit(staticChanges, ZoneShapes.staticVersion + 1, (staticTree.count + 1) // 2) then
+	if ZoneChanges.commit(staticChanges, ZoneShapes.staticVersion + 1, staticCount) then
 		ZoneShapes.staticVersion += 1
 	end
 end
