@@ -21,7 +21,6 @@ local isPointInShape = Geometry.isPointInShape
 local INV_SQRT3 = 1 / math.sqrt(3)
 -- Kept off every clear radius, so float rounding at a zone's face can't put a point on the wrong side
 local CLEAR_MARGIN = 1e-3
-local MAX_UNIT_LENGTH_SQ = 1 + 1e-4
 
 local ZoneShapes = {}
 
@@ -224,7 +223,12 @@ local function deriveWorldShape(
 		and math.abs(back.Z) == 1
 	local boundsMin, boundsMax
 	local keepBounds = true
-	if unrotated and halfSize.X < math.huge and halfSize.Y < math.huge and halfSize.Z < math.huge then
+	if
+		(unrotated or shapeType == BALL_SHAPE_VALUE)
+		and halfSize.X < math.huge
+		and halfSize.Y < math.huge
+		and halfSize.Z < math.huge
+	then
 		boundsMin, boundsMax = position - halfSize, position + halfSize
 		keepBounds = false
 	else
@@ -470,19 +474,25 @@ local function leafRadius(
 		return math.abs(shapeFilledHalfSizes[slot].X - math.sqrt(vector.dot(offset, offset))) * INV_SQRT3
 	elseif shapeType == BLOCK_SHAPE_VALUE then
 		local right, up, back = shapeRights[slot], shapeUps[slot], shapeBacks[slot]
-		if math.max(vector.dot(right, right), vector.dot(up, up), vector.dot(back, back)) > MAX_UNIT_LENGTH_SQ then
-			return 0
-		end
+		local rightUp, upBack, backRight =
+			math.abs(vector.dot(right, up)), math.abs(vector.dot(up, back)), math.abs(vector.dot(back, right))
+		local stretch = math.sqrt(
+			math.max(
+				vector.dot(right, right) + rightUp + backRight,
+				vector.dot(up, up) + rightUp + upBack,
+				vector.dot(back, back) + upBack + backRight
+			)
+		)
 		local offset = point - shapePositions[slot]
 		local half = shapeFilledHalfSizes[slot]
 		local localPoint =
 			vector.abs(Vector3.new(vector.dot(offset, right), vector.dot(offset, up), vector.dot(offset, back)))
 		if vector.min(localPoint, half) == localPoint then
 			local inside = half - localPoint
-			return math.min(inside.X, inside.Y, inside.Z) * INV_SQRT3
+			return math.min(inside.X, inside.Y, inside.Z) * INV_SQRT3 / stretch
 		end
 		local outside = vector.max(localPoint - half, Vector3.zero)
-		return math.sqrt(vector.dot(outside, outside)) * INV_SQRT3
+		return math.sqrt(vector.dot(outside, outside)) * INV_SQRT3 / stretch
 	end
 
 	return 0
