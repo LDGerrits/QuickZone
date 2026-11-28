@@ -67,24 +67,23 @@ function Invariants.check(): string?
 
 	-- Zones: ids, slots and objects agree, and each slot is in one tree
 	local zoneIds = Registry.zoneIdToZoneObj
-	local zoneSlots = Registry.zoneSlotToZoneObj
 	for id, zone in zoneIds do
-		if zoneSlots[zone.slot] ~= zone or ZoneShapes.zoneSlotIds[zone.slot] ~= id or zone.id ~= id then
+		if ZoneShapes.zoneSlotIds[zone.slot] ~= id or zone.id ~= id then
 			problem(`zone {id} disagrees with its slot {zone.slot}`)
 		end
 	end
-	for slot, zone in zoneSlots do
-		if zoneIds[zone.id] ~= zone then
-			problem(`slot {slot} holds zone {zone.id}, which is not registered by id`)
+	local zoneSlots = {} :: { [number]: any }
+	for slot, id in ZoneShapes.zoneSlotIds do
+		local zone = zoneIds[id]
+		zoneSlots[slot] = zone
+		if not zone or zone.slot ~= slot then
+			problem(`slot {slot} holds zone {id}, which is not registered at that slot`)
 		end
 	end
 	for slot in ZoneShapes.dynamicSlots do
 		if not zoneSlots[slot] then
 			problem(`slot {slot} is dynamic but holds no zone`)
 		end
-	end
-	if count(ZoneShapes.zoneSlotIds) ~= count(zoneSlots) then
-		problem('ZoneShapes.zoneSlotIds has slots without a zone')
 	end
 	for slot, zone in Registry.autoSyncZones do
 		if zoneSlots[slot] ~= zone or not zone.autoSync or zone.reference == nil then

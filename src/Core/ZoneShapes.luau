@@ -547,6 +547,15 @@ function ZoneShapes.clearRadius(point: Vector3, maxRadius: number, useStatic: bo
 	return if radius > 0 then radius else 0
 end
 
+-- Whether the zone holds point as a tree query would find it: by its box alone where that is exact
+function ZoneShapes.holdsPoint(slot: number, point: Vector3): boolean
+	if treeExact[slot] then
+		local min, max = boundsOf(slot)
+		return vector.max(min, point) == point and vector.min(max, point) == point
+	end
+	return ZoneShapes.containsPoint(slot, point)
+end
+
 function ZoneShapes.leafContainsPoint(slot: number, point: Vector3): boolean
 	return treeExact[slot] == true or ZoneShapes.containsPoint(slot, point)
 end

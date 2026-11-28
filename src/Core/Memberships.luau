@@ -15,7 +15,7 @@ local entityData = Entities.entityData
 local entityToReference = References.entityToReference
 local groups = Registry.groups
 local observers = Registry.observers
-local slotObservers = Links.slotObservers
+local isAttached = Links.isAttached
 local zoneIdToZoneObj = Registry.zoneIdToZoneObj
 local zoneSlotIds = ZoneShapes.zoneSlotIds
 local staleSlots = ZoneShapes.staleSlots
@@ -102,11 +102,7 @@ end
 
 local function canMoveInto(slot: number, observerId: number): boolean
 	local otherId = zoneSlotIds[slot]
-	local attached = slotObservers[slot]
-	return otherId ~= nil
-		and not zonesBeingDestroyed[otherId]
-		and attached ~= nil
-		and table.find(attached, observerId) ~= nil
+	return otherId ~= nil and not zonesBeingDestroyed[otherId] and isAttached(slot, observerId)
 end
 
 local function otherZoneOf(observerId: number, data: Types.EntityData): number?

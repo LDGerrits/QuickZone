@@ -20,7 +20,7 @@ local leafContainsPoint = ZoneShapes.leafContainsPoint
 local containsPoint = ZoneShapes.containsPoint
 
 local zoneIdToZoneObj = Registry.zoneIdToZoneObj
-local zoneSlotToZoneObj = Registry.zoneSlotToZoneObj
+local zoneSlotIds = ZoneShapes.zoneSlotIds
 local entityData = Entities.entityData
 local observers = Registry.observers
 local groups = Registry.groups
@@ -131,7 +131,7 @@ function WorldQueries:getZonesAtPoint(position: Vector3): { Zone }
 	for i = 1, hitCount do
 		local slot = queryHits[i]
 		if leafContainsPoint(slot, position) then
-			local zone = zoneSlotToZoneObj[slot]
+			local zone = zoneIdToZoneObj[zoneSlotIds[slot]]
 			if zone then
 				count += 1
 				results[count] = zone
@@ -383,7 +383,7 @@ function WorldQueries:iterZonesAtPoint(point: Vector3): () -> Types.Zone?
 
 	local hitCount = leavesAtPoint(point, queryHits)
 	for i = 1, hitCount do
-		local zone = zoneSlotToZoneObj[queryHits[i]]
+		local zone = zoneIdToZoneObj[zoneSlotIds[queryHits[i]]]
 		if zone then
 			count += 1
 			list[count] = zone
