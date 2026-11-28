@@ -11,7 +11,6 @@ Registry.nextGroupId = 1
 Registry.groups = {} :: { [number]: Types.InternalGroup }
 
 Registry.zoneIdToZoneObj = {} :: { [number]: Types.InternalZone }
-Registry.zoneSlotToZoneObj = {} :: { [number]: Types.InternalZone }
 Registry.autoSyncZones = {} :: { [number]: Types.InternalZone }
 
 Registry.observers = {} :: { [number]: Types.InternalObserver }

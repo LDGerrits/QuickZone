@@ -66,7 +66,7 @@ writers=(
 	'\.trackers GroupPresence,Wiring'
 	'\.(hasAttached|hasSubscribed) Observer'
 	'Registry\.groups Groups'
-	'Registry\.(observers|zoneIdToZoneObj|zoneSlotToZoneObj) Wiring'
+	'Registry\.(observers|zoneIdToZoneObj) Wiring'
 	'Registry\.autoSyncZones Zone'
 )
 for rule in "${writers[@]}"; do

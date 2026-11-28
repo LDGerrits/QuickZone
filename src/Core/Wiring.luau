@@ -74,7 +74,6 @@ function Wiring.addZone(
 	zone.slot = slot
 	ZoneShapes.add(slot, isDynamic, cframe, halfSize, shapeType, part)
 	Registry.zoneIdToZoneObj[zone.id] = zone
-	Registry.zoneSlotToZoneObj[slot] = zone
 end
 
 function Wiring.removeZone(zone: Types.InternalZone)
@@ -90,7 +89,6 @@ function Wiring.removeZone(zone: Types.InternalZone)
 	Destroyed.fireCallbacks(zone.onDestroyCallbacks)
 
 	Registry.zoneIdToZoneObj[id] = nil
-	Registry.zoneSlotToZoneObj[slot] = nil
 	ZoneShapes.remove(slot)
 end
 

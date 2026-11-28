@@ -230,7 +230,7 @@ function ObserverQueries.iterZones(self: Types.InternalObserver): () -> Types.Zo
 				continue
 			end
 
-			local zone = Registry.zoneSlotToZoneObj[slot]
+			local zone = Registry.zoneIdToZoneObj[ZoneShapes.zoneSlotIds[slot]]
 			if zone then
 				return zone
 			end
