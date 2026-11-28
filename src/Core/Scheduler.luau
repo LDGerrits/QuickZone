@@ -28,15 +28,13 @@ local exitMembership = Memberships.exit
 local isSubscribed = Memberships.isSubscribed
 
 local treeExact = ZoneShapes.treeExact
-local shapeBoundsMin = ZoneShapes.shapeBoundsMin
-local shapeBoundsMax = ZoneShapes.shapeBoundsMax
-local shapePositions = ZoneShapes.shapePositions
-local shapeFilledHalfSizes = ZoneShapes.shapeFilledHalfSizes
+local holdsPoint = ZoneShapes.holdsPoint
 local firstLeaf = LinearBVH.firstLeaf
 local zoneIdToZoneObj = Registry.zoneIdToZoneObj
 local zoneSlotIds = ZoneShapes.zoneSlotIds
 local slotObservers = Links.slotObservers
 local slotSoleObserver = Links.slotSoleObserver
+local isAttachedTo = Links.isAttached
 local autoSyncZones = Registry.autoSyncZones
 
 local observers = Registry.observers
@@ -150,15 +148,6 @@ end
 
 local ctx_soleObserverId = 0
 
-local function isAttachedTo(slot: number, observerId: number): boolean
-	local sole = slotSoleObserver[slot]
-	if sole then
-		return sole == observerId
-	end
-	local attached = slotObservers[slot]
-	return attached ~= nil and table.find(attached, observerId) ~= nil
-end
-
 local function acceptsSoleHit(slot: number, position: Vector3): boolean
 	return isAttachedTo(slot, ctx_soleObserverId) and (treeExact[slot] or containsPoint(slot, position))
 end
@@ -169,17 +158,7 @@ local function stillHolds(zoneId: number, observerId: number, position: Vector3)
 		return false
 	end
 	local slot = zone.slot
-	if zoneSlotIds[slot] ~= zoneId or not isAttachedTo(slot, observerId) then
-		return false
-	elseif treeExact[slot] then
-		local min, max = shapeBoundsMin[slot], shapeBoundsMax[slot]
-		if not min then
-			local center, halfSize = shapePositions[slot], shapeFilledHalfSizes[slot]
-			min, max = center - halfSize, center + halfSize
-		end
-		return vector.max(min, position) == position and vector.min(max, position) == position
-	end
-	return containsPoint(slot, position)
+	return zoneSlotIds[slot] == zoneId and isAttachedTo(slot, observerId) and holdsPoint(slot, position)
 end
 
 local function dropBucketProgress(rate: number)
@@ -452,11 +431,9 @@ local function runTick(dt: number)
 							continue
 						end
 
-						local attached = slotObservers[zone.slot]
 						if
 							not observer.enabled
-							or not attached
-							or not table.find(attached, observerId)
+							or not isAttachedTo(zone.slot, observerId)
 							or (
 								Routing.profilesDirty
 								and dirtyProfiles[entity]

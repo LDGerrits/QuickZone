@@ -1,3 +1,5 @@
+--!native
+--!optimize 2
 --!strict
 
 local Registry = require(script.Parent.Registry)
@@ -11,6 +13,15 @@ Links.slotSoleObserver = {} :: { [number]: number }
 
 local slotObservers = Links.slotObservers
 local slotSoleObserver = Links.slotSoleObserver
+
+function Links.isAttached(slot: number, observerId: number): boolean
+	local sole = slotSoleObserver[slot]
+	if sole then
+		return sole == observerId
+	end
+	local attached = slotObservers[slot]
+	return attached ~= nil and table.find(attached, observerId) ~= nil
+end
 
 function Links.subscribes(observerId: number, groupId: number): boolean
 	local group = groups[groupId]

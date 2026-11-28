@@ -26,7 +26,8 @@ local isPlayer = References.isPlayer
 local entityOf = References.entityOf
 
 local slotObservers = Links.slotObservers
-local zoneSlotToZoneObj = Registry.zoneSlotToZoneObj
+local zoneIdToZoneObj = Registry.zoneIdToZoneObj
+local zoneSlotIds = ZoneShapes.zoneSlotIds
 local groups = Registry.groups
 local entityToReference = References.entityToReference
 
@@ -309,7 +310,7 @@ function QuickZone:visualize(enabled: boolean): QuickZone
 	debugFolder = newDebugFolder
 
 	local function getOrCreateVisual(slot: number): DebugVisual
-		local zone = zoneSlotToZoneObj[slot]
+		local zone = zoneIdToZoneObj[zoneSlotIds[slot]]
 		local shape: Types.ShapeType = zone:getShape()
 
 		local visual = debugVisuals[slot]

@@ -74,7 +74,6 @@ function Wiring.addZone(
 	zone.slot = slot
 	ZoneShapes.add(slot, isDynamic, cframe, halfSize, shapeType, part)
 	Registry.zoneIdToZoneObj[zone.id] = zone
-	Registry.zoneSlotToZoneObj[slot] = zone
 end
 
 function Wiring.removeZone(zone: Types.InternalZone)
@@ -90,7 +89,6 @@ function Wiring.removeZone(zone: Types.InternalZone)
 	Destroyed.fireCallbacks(zone.onDestroyCallbacks)
 
 	Registry.zoneIdToZoneObj[id] = nil
-	Registry.zoneSlotToZoneObj[slot] = nil
 	ZoneShapes.remove(slot)
 end
 
@@ -132,8 +130,8 @@ function Wiring.removeObserver(observer: Types.InternalObserver)
 	Routing.rerouteObserver(observerId)
 	Links.unsubscribeAll(observerId)
 
-	for slot, attached in Links.slotObservers do
-		if table.find(attached, observerId) then
+	for slot in Links.slotObservers do
+		if Links.isAttached(slot, observerId) then
 			Wiring.detach(slot, observerId)
 		end
 	end

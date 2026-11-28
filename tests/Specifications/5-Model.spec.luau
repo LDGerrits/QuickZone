@@ -1555,7 +1555,7 @@ local function describeLeaves(zones: { [any]: any }, point: Vector3): string
 		hitSlots[slot] = nil
 	end
 	for slot in hitSlots do
-		local zone = Registry.zoneSlotToZoneObj[slot]
+		local zone = Registry.zoneIdToZoneObj[ZoneShapes.zoneSlotIds[slot]]
 		table.insert(
 			parts,
 			`other leaf at slot {slot} ({if zone then describeZone(zone) else 'no zone'}, attached to observer ids {table.concat(
