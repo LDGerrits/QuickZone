@@ -32,6 +32,15 @@ local function compact(list: CallbackList)
 	end
 end
 
+local function compactBlanked()
+	if firing == 0 and next(blanked) then
+		for list in blanked do
+			compact(list)
+		end
+		table.clear(blanked)
+	end
+end
+
 function Callbacks.connect(list: CallbackList, callback: Types.ObserverCallback): () -> ()
 	table.insert(list, callback)
 
@@ -89,12 +98,7 @@ function Callbacks.fire(
 	end
 
 	firing -= 1
-	if firing == 0 and next(blanked) then
-		for list in blanked do
-			compact(list)
-		end
-		table.clear(blanked)
-	end
+	compactBlanked()
 end
 
 -- How many fire calls are running, for the scheduler to put back when a tick's thread dies inside one
@@ -104,12 +108,7 @@ end
 
 function Callbacks.restoreDepth(depth: number)
 	firing = depth
-	if firing == 0 and next(blanked) then
-		for list in blanked do
-			compact(list)
-		end
-		table.clear(blanked)
-	end
+	compactBlanked()
 end
 
 function Callbacks.call<A...>(callback: (A...) -> ...any, safety: boolean, ...: A...)
