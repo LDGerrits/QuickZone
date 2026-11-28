@@ -54,10 +54,12 @@ check "Zones are added and removed through Wiring" \
 writers=(
 	'\.activeObserverMemberships Memberships'
 	'\.(strategy|dropped|members|memberIndices) Entities'
-	'\.(linkedObservers|bucketIndex|needsStatic|needsDynamic|staticZoneCount|dynamicZoneCount) Routing'
+	'\.(linkedObservers|soleObserver|bucketIndex|needsStatic|needsDynamic|staticZoneCount|dynamicZoneCount) Routing'
 	'\.(precisionSq|updateRate) Routing,Wiring'
 	'\.logicVersion Scheduler,Routing'
-	'\.(lastPosition|staticVersion|dynamicVersion) Scheduler,ZoneShapes'
+	'\.(lastPosition|clearCenter|clearRadius) Scheduler'
+	# ZoneShapes writes its own staticVersion and dynamicVersion, the counters entities copy
+	'\.(staticVersion|dynamicVersion) Scheduler,ZoneShapes'
 	'\.subscribers Links'
 	'\.(autoClean|removalWatches) Members'
 	'\.(priority|enabled|safety) Wiring'
