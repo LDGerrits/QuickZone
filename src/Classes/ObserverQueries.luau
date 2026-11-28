@@ -17,6 +17,7 @@ local leavesAtPoint = ZoneShapes.leavesAtPoint
 local leafContainsPoint = ZoneShapes.leafContainsPoint
 
 local slotObservers = Links.slotObservers
+local isAttached = Links.isAttached
 
 local queryHits = {} :: { number }
 
@@ -79,12 +80,7 @@ function ObserverQueries.isPointInside(self: Types.InternalObserver, position: V
 	for i = 1, hitCount do
 		local hitId = queryHits[i]
 
-		local observers = slotObservers[hitId]
-		if not observers or not table.find(observers, observerId) then
-			continue
-		end
-
-		if leafContainsPoint(hitId, position) then
+		if isAttached(hitId, observerId) and leafContainsPoint(hitId, position) then
 			return true
 		end
 	end
@@ -221,12 +217,12 @@ function ObserverQueries.iterZones(self: Types.InternalObserver): () -> Types.Zo
 
 	return function(): Types.Zone?
 		while true do
-			local slot, attachedList = nextSlot()
+			local slot = nextSlot()
 			if not slot then
 				return nil
 			end
 
-			if not table.find(attachedList :: { number }, observerId) then
+			if not isAttached(slot, observerId) then
 				continue
 			end
 

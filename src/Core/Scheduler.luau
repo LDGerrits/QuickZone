@@ -37,6 +37,7 @@ local zoneIdToZoneObj = Registry.zoneIdToZoneObj
 local zoneSlotIds = ZoneShapes.zoneSlotIds
 local slotObservers = Links.slotObservers
 local slotSoleObserver = Links.slotSoleObserver
+local isAttachedTo = Links.isAttached
 local autoSyncZones = Registry.autoSyncZones
 
 local observers = Registry.observers
@@ -152,15 +153,6 @@ local function queryTree(tree: Types.Tree, position: Vector3)
 end
 
 local ctx_soleObserverId = 0
-
-local function isAttachedTo(slot: number, observerId: number): boolean
-	local sole = slotSoleObserver[slot]
-	if sole then
-		return sole == observerId
-	end
-	local attached = slotObservers[slot]
-	return attached ~= nil and table.find(attached, observerId) ~= nil
-end
 
 local function acceptsSoleHit(slot: number, position: Vector3): boolean
 	return isAttachedTo(slot, ctx_soleObserverId) and (treeExact[slot] or containsPoint(slot, position))
@@ -462,11 +454,9 @@ local function runTick(dt: number)
 							continue
 						end
 
-						local attached = slotObservers[zone.slot]
 						if
 							not observer.enabled
-							or not attached
-							or not table.find(attached, observerId)
+							or not isAttachedTo(zone.slot, observerId)
 							or (
 								Routing.profilesDirty
 								and dirtyProfiles[entity]

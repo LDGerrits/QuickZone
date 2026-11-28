@@ -130,8 +130,8 @@ function Wiring.removeObserver(observer: Types.InternalObserver)
 	Routing.rerouteObserver(observerId)
 	Links.unsubscribeAll(observerId)
 
-	for slot, attached in Links.slotObservers do
-		if table.find(attached, observerId) then
+	for slot in Links.slotObservers do
+		if Links.isAttached(slot, observerId) then
 			Wiring.detach(slot, observerId)
 		end
 	end
