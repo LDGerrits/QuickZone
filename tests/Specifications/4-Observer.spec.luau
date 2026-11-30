@@ -1241,6 +1241,30 @@ return function(Tiniest: Tiniest)
 			zone:destroy()
 		end)
 
+		Test('Setting the same rate, precision or priority from a callback holds back no entries.', function()
+			local position = Vector3.new(8200, 0, 8200)
+			local entities = {}
+			for i = 1, 20 do
+				entities[i] = { Position = position }
+			end
+			local zone = Zone.new({ cframe = CFrame.new(position), size = Vector3.one * 10 })
+			local group = Group.new({ entities = entities, autoClean = false })
+			local observer = Observer.new({ zones = { zone }, groups = { group }, updateRate = 60, safety = false })
+			observer:onEnter(function()
+				observer:setUpdateRate(60):setPrecision(observer:getPrecision()):setPriority(0)
+			end)
+			QuickZone:setFrameBudget(1000)
+
+			QuickZone:update(1 / 60)
+			QuickZone:setFrameBudget(1)
+			local inside = #observer:getEntitiesInside()
+
+			observer:destroy()
+			group:destroy()
+			zone:destroy()
+			Expect(inside).is(20)
+		end)
+
 		Test('A rate of 0 or below is refused, and the rate stays.', function()
 			local observer = Observer.new({ zones = {}, groups = {}, updateRate = 20 })
 
