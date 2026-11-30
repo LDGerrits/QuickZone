@@ -108,7 +108,7 @@ local caveZone = Zone.fromPart(workspace.CaveMesh)
 The bulk constructors (`fromParts`, `fromDescendants`, `fromChildren`, `fromTag`) pick this up as well, so a folder holding a mix of blocks and meshes needs no special handling.
 
 :::caution Requires a part
-A `Mesh` zone queries its part reference directly, so it only works on zones that have a `BasePart` reference. Setting `shape = 'Mesh'` on a zone without one (or on a zone referencing an Attachment or Bone) falls back to `Block` and warns.
+A `Mesh` zone tests points against its part's collision geometry, placed at the zone's own CFrame and size, so it only works on zones that have a `BasePart` reference. Like any zone, it follows a moving part through `autoSync` or `sync()`. Setting `shape = 'Mesh'` on a zone without one (or on a zone referencing an Attachment or Bone) falls back to `Block` and warns.
 :::
 
 :::info Collision Fidelity
