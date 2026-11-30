@@ -76,11 +76,15 @@ function Routing.leaveBucket(entity: Types.Entity, data: Types.EntityData)
 	data.bucketIndex = 0
 end
 
-local function processProfileChange(entity: Types.Entity, data: Types.EntityData)
+local function disarmRest(data: Types.EntityData)
 	local stamps = bucketRestStamps[data.updateRate]
 	if stamps and data.bucketIndex > 0 then
 		stamps[data.bucketIndex] = 0
 	end
+end
+
+local function processProfileChange(entity: Types.Entity, data: Types.EntityData)
+	disarmRest(data)
 
 	local linkedObservers = data.linkedObservers
 	if linkedObservers then
@@ -158,6 +162,7 @@ local function processProfileChange(entity: Types.Entity, data: Types.EntityData
 end
 
 local function processTopologyChange(data: Types.EntityData)
+	disarmRest(data)
 	local needsStatic = false
 	local needsDynamic = false
 	local linkedObservers = data.linkedObservers

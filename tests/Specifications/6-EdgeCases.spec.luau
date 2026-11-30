@@ -1994,6 +1994,24 @@ return function(Tiniest: Tiniest)
 			end)
 		end)
 
+		Test('An entity resting among static zones enters the first dynamic zone its observer gains.', function()
+			withCleanup(function(track)
+				local origin = Vector3.new(-31000, 0, -31000)
+				local far =
+					track(Zone.new({ cframe = CFrame.new(origin + Vector3.new(100, 0, 0)), size = Vector3.one }))
+				local entity = { Position = origin }
+				local group = track(Group.new({ entities = { entity }, autoClean = false }))
+				local observer = track(Observer.new({ zones = { far }, groups = { group } }))
+				settle()
+
+				local dynamic =
+					track(Zone.new({ cframe = CFrame.new(origin), size = Vector3.one * 10, isDynamic = true }))
+				observer:attach(dynamic)
+				settle()
+				Expect(observer:getZoneOfEntity(entity)).is(dynamic)
+			end)
+		end)
+
 		Test("An entity that takes a resting entity's place in the update order still gets checked.", function()
 			withCleanup(function(track)
 				local origin = Vector3.new(31000, 0, -31000)

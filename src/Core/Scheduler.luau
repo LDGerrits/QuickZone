@@ -70,7 +70,8 @@ local bucketData = Routing.bucketData
 local bucketRestStamps = Routing.bucketRestStamps
 local bucketRestCenters = Routing.bucketRestCenters
 local bucketRestRadii = Routing.bucketRestRadii
-local restStamp = 1
+local restCount = 0
+local staticStamp, fullStamp = -1, -1
 local stampedLogic, stampedStatic, stampedDynamic = -2, -2, -2
 local nextBucketIndex = 1
 local bucketLastProcessedIndex = {} :: { [number]: number }
@@ -212,8 +213,19 @@ local function runTick(dt: number)
 	local dynamicVersion = ZoneShapes.dynamicVersion
 	local staticVersion = ZoneShapes.staticVersion
 	local logicVersion = Routing.logicVersion
-	if logicVersion ~= stampedLogic or staticVersion ~= stampedStatic or dynamicVersion ~= stampedDynamic then
-		restStamp += 1
+	-- Entities that watch no dynamic zone rest on staticStamp, so a moving dynamic zone leaves them resting. A tick
+	-- that changes zones arms no region, as zones that change tend to change again the next tick
+	local staticArm, fullArm = staticStamp, fullStamp
+	local staticChanged = logicVersion ~= stampedLogic or staticVersion ~= stampedStatic
+	if staticChanged or dynamicVersion ~= stampedDynamic then
+		restCount += 1
+		fullStamp = restCount
+		fullArm = 0
+		if staticChanged then
+			restCount += 1
+			staticStamp = restCount
+			staticArm = 0
+		end
 		stampedLogic, stampedStatic, stampedDynamic = logicVersion, staticVersion, dynamicVersion
 	end
 
@@ -249,7 +261,8 @@ local function runTick(dt: number)
 			local entity = list[idx]
 			local position = nil
 			local standing = false
-			if restStamps[idx] == restStamp then
+			local stamp = restStamps[idx]
+			if stamp == staticStamp or stamp == fullStamp then
 				position = (entity :: BasePart).Position
 				if position then
 					local radius = restRadii[idx]
@@ -363,15 +376,16 @@ local function runTick(dt: number)
 					data.clearRadius = 0
 					shouldCheck = false
 				elseif not shouldCheck then
+					local arm = if strategy ~= STRAT_POS then 0 elseif needsDynamic then fullArm else staticArm
 					if inClear then
 						data.lastPosition = position
-						if strategy == STRAT_POS then
-							restStamps[idx] = restStamp
+						if arm > 0 then
+							restStamps[idx] = arm
 							restCenters[idx] = data.clearCenter
 							restRadii[idx] = data.clearRadius
 						end
-					elseif strategy == STRAT_POS and data.precisionSq > 0 then
-						restStamps[idx] = restStamp
+					elseif arm > 0 and data.precisionSq > 0 then
+						restStamps[idx] = arm
 						restCenters[idx] = lastPosition
 						restRadii[idx] = -data.precisionSq
 					end
