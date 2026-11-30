@@ -1958,5 +1958,83 @@ return function(Tiniest: Tiniest)
 				end
 			end)
 		end)
+
+		Test('An entity resting within its precision is checked again once the precision drops.', function()
+			withCleanup(function(track)
+				local origin = Vector3.new(-31000, 0, 31000)
+				local zone = track(Zone.new({ cframe = CFrame.new(origin), size = Vector3.one * 10 }))
+				local entity = { Position = origin + Vector3.new(12, 0, 0) }
+				local group = track(Group.new({ entities = { entity }, autoClean = false }))
+				local observer = track(Observer.new({ zones = { zone }, groups = { group }, precision = 10 }))
+				settle()
+
+				entity.Position = origin + Vector3.new(4, 0, 0)
+				settle()
+				Expect(observer:getZoneOfEntity(entity)).is(nil)
+
+				observer:setPrecision(0.1)
+				settle()
+				Expect(observer:getZoneOfEntity(entity)).is(zone)
+			end)
+		end)
+
+		Test('An entity resting under one observer enters the zone of another that starts watching it.', function()
+			withCleanup(function(track)
+				local origin = Vector3.new(31000, 0, 31000)
+				local zone = track(Zone.new({ cframe = CFrame.new(origin), size = Vector3.one * 10 }))
+				local entity = { Position = origin }
+				local group = track(Group.new({ entities = { entity }, autoClean = false }))
+				track(Observer.new({ groups = { group } }))
+				local watcher = track(Observer.new({ zones = { zone } }))
+				settle()
+
+				watcher:subscribe(group)
+				settle()
+				Expect(watcher:getZoneOfEntity(entity)).is(zone)
+			end)
+		end)
+
+		Test('An entity resting among static zones enters the first dynamic zone its observer gains.', function()
+			withCleanup(function(track)
+				local origin = Vector3.new(-31000, 0, -31000)
+				local far =
+					track(Zone.new({ cframe = CFrame.new(origin + Vector3.new(100, 0, 0)), size = Vector3.one }))
+				local entity = { Position = origin }
+				local group = track(Group.new({ entities = { entity }, autoClean = false }))
+				local observer = track(Observer.new({ zones = { far }, groups = { group } }))
+				settle()
+
+				local dynamic =
+					track(Zone.new({ cframe = CFrame.new(origin), size = Vector3.one * 10, isDynamic = true }))
+				observer:attach(dynamic)
+				settle()
+				Expect(observer:getZoneOfEntity(entity)).is(dynamic)
+			end)
+		end)
+
+		Test("An entity that takes a resting entity's place in the update order still gets checked.", function()
+			withCleanup(function(track)
+				local origin = Vector3.new(31000, 0, -31000)
+				local zone = track(Zone.new({ cframe = CFrame.new(origin), size = Vector3.one * 10 }))
+				local first = { Position = origin }
+				local second = { Position = origin }
+				local group = track(Group.new({ entities = { first }, autoClean = false }))
+				local rateOfNoOtherTest = 0.37
+				local observer =
+					track(Observer.new({ zones = { zone }, groups = { group }, updateRate = rateOfNoOtherTest }))
+				for _ = 1, 3 do
+					QuickZone:update(1 / 60)
+				end
+				Expect(observer:getZoneOfEntity(first)).is(zone)
+
+				group:add(second)
+				QuickZone:update(1 / 60)
+				group:remove(first)
+				for _ = 1, 3 do
+					QuickZone:update(1 / 60)
+				end
+				Expect(observer:getZoneOfEntity(second)).is(zone)
+			end)
+		end)
 	end)
 end
