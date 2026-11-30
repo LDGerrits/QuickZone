@@ -269,6 +269,10 @@ end
 
 -- Checks that a container has one zone for each of its parts, and takes zones it gained or lost into the model
 local function reconcile(world: World, container: ContainerModel)
+	-- A callback may have destroyed it, which destroyContainer checks
+	if container.destroyed then
+		return
+	end
 	local current = {}
 	local expected = partsOf(container)
 	local seen = {}
@@ -922,9 +926,12 @@ local OPERATIONS: { [string]: (world: World, rng: Random) -> boolean } = {
 		record(world, `destroy container of {container.folder.Name}`)
 		container.destroyed = true
 		local inner = {}
+		-- A zone whose own destroy called back into this one finishes once that callback returns
+		local alreadyDestroying = {}
 		for zone, owner in world.containerOf do
 			if owner == container then
 				table.insert(inner, zone)
+				alreadyDestroying[zone] = Destroyed.isDestroyed(zone)
 			end
 		end
 		for _, zone in inner do
@@ -935,7 +942,7 @@ local OPERATIONS: { [string]: (world: World, rng: Random) -> boolean } = {
 		end
 		container.zones:destroy()
 		for _, zone in inner do
-			if not Destroyed.isDead(zone) then
+			if not Destroyed.isDead(zone) and not alreadyDestroying[zone] then
 				fail(world, `destroying container of {container.folder.Name} left {describeZone(zone)}`)
 			end
 		end
