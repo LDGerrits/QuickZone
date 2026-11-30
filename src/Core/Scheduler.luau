@@ -70,8 +70,6 @@ local bucketData = Routing.bucketData
 local bucketRestStamps = Routing.bucketRestStamps
 local bucketRestCenters = Routing.bucketRestCenters
 local bucketRestRadii = Routing.bucketRestRadii
--- Armed rest regions hold the stamp current when they were armed. It moves on whenever zones or links change, as any
--- such change can put a zone inside a region, which disarms every region at once
 local restStamp = 1
 local stampedLogic, stampedStatic, stampedDynamic = -2, -2, -2
 local nextBucketIndex = 1
@@ -249,13 +247,10 @@ local function runTick(dt: number)
 		while processed < workQuota do
 			ctx_checkingIndex = idx
 			local entity = list[idx]
-			-- An entity still inside the region armed for it needs no check, nor a read of its data. The region is its
-			-- clear cube, or the ball its precision allows around its last checked position
 			local position = nil
 			local standing = false
 			if restStamps[idx] == restStamp then
 				position = (entity :: BasePart).Position
-				-- Never inside for a missing or NaN position
 				if position then
 					local radius = restRadii[idx]
 					local offset = position - restCenters[idx]
@@ -276,7 +271,6 @@ local function runTick(dt: number)
 
 				local strategy = data.strategy
 				if strategy == STRAT_POS then
-					-- Unless the rest region above read it
 					if not position then
 						position = (entity :: BasePart).Position
 					end
@@ -369,7 +363,6 @@ local function runTick(dt: number)
 					data.clearRadius = 0
 					shouldCheck = false
 				elseif not shouldCheck then
-					-- Only entities read through Position rest, as the check above reads them without their data
 					if inClear then
 						data.lastPosition = position
 						if strategy == STRAT_POS then

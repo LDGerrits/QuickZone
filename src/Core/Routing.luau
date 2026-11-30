@@ -24,9 +24,6 @@ Routing.bucketList = {} :: { number }
 Routing.buckets = {} :: { [number]: { Types.Entity } }
 -- Each bucket's entity data, at the same index as the entity, so the scheduler reads it without a hash lookup
 Routing.bucketData = {} :: { [number]: { Types.EntityData } }
--- Where each bucket's entities can stay without a check, at the same index as the entity, so the scheduler skips one
--- that stays there without reading its data: the scheduler's stamp when the region was armed (0 when none is), its
--- center, and its radius (a cube's half size, or minus the squared radius of a ball)
 Routing.bucketRestStamps = {} :: { [number]: { number } }
 Routing.bucketRestCenters = {} :: { [number]: { Vector3 } }
 Routing.bucketRestRadii = {} :: { [number]: { number } }
@@ -80,7 +77,6 @@ function Routing.leaveBucket(entity: Types.Entity, data: Types.EntityData)
 end
 
 local function processProfileChange(entity: Types.Entity, data: Types.EntityData)
-	-- Its links or precision may change, and with them where it may rest
 	local stamps = bucketRestStamps[data.updateRate]
 	if stamps and data.bucketIndex > 0 then
 		stamps[data.bucketIndex] = 0

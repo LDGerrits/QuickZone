@@ -1968,7 +1968,6 @@ return function(Tiniest: Tiniest)
 				local observer = track(Observer.new({ zones = { zone }, groups = { group }, precision = 10 }))
 				settle()
 
-				-- 8 studs is within the precision, so the entity isn't checked for the move
 				entity.Position = origin + Vector3.new(4, 0, 0)
 				settle()
 				Expect(observer:getZoneOfEntity(entity)).is(nil)
@@ -2002,14 +2001,14 @@ return function(Tiniest: Tiniest)
 				local first = { Position = origin }
 				local second = { Position = origin }
 				local group = track(Group.new({ entities = { first }, autoClean = false }))
-				-- A rate no other test uses, so the two are alone in their bucket and each update checks one of them
-				local observer = track(Observer.new({ zones = { zone }, groups = { group }, updateRate = 0.37 }))
+				local rateOfNoOtherTest = 0.37
+				local observer =
+					track(Observer.new({ zones = { zone }, groups = { group }, updateRate = rateOfNoOtherTest }))
 				for _ = 1, 3 do
 					QuickZone:update(1 / 60)
 				end
 				Expect(observer:getZoneOfEntity(first)).is(zone)
 
-				-- The second joins after the first, so removing the first moves the second into its place unchecked
 				group:add(second)
 				QuickZone:update(1 / 60)
 				group:remove(first)
