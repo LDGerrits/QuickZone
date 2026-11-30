@@ -1566,7 +1566,15 @@ return function(Tiniest: Tiniest)
 
 			Expect(zones:isDynamic()).never_is_true()
 			zones:destroy()
+
+			local ok, zone = pcall(Zone.fromPart, part, false :: any)
+			local dynamic = ok and zone:isDynamic()
+			if ok then
+				zone:destroy()
+			end
 			part:Destroy()
+			Expect(ok).is_true()
+			Expect(dynamic).never_is_true()
 		end)
 
 		Test('A Zones that stops auto-syncing gives late zones dynamic and not syncing.', function()
