@@ -67,6 +67,13 @@ local autoUpdateConnection: RBXScriptConnection?
 local bucketList = Routing.bucketList
 local buckets = Routing.buckets
 local bucketData = Routing.bucketData
+local bucketRestStamps = Routing.bucketRestStamps
+local bucketRestCenters = Routing.bucketRestCenters
+local bucketRestRadii = Routing.bucketRestRadii
+-- Armed rest regions hold the stamp current when they were armed. It moves on whenever zones or links change, as any
+-- such change can put a zone inside a region, which disarms every region at once
+local restStamp = 1
+local stampedLogic, stampedStatic, stampedDynamic = -2, -2, -2
 local nextBucketIndex = 1
 local bucketLastProcessedIndex = {} :: { [number]: number }
 local BUDGET_CHECK = 32
@@ -207,6 +214,10 @@ local function runTick(dt: number)
 	local dynamicVersion = ZoneShapes.dynamicVersion
 	local staticVersion = ZoneShapes.staticVersion
 	local logicVersion = Routing.logicVersion
+	if logicVersion ~= stampedLogic or staticVersion ~= stampedStatic or dynamicVersion ~= stampedDynamic then
+		restStamp += 1
+		stampedLogic, stampedStatic, stampedDynamic = logicVersion, staticVersion, dynamicVersion
+	end
 
 	for _ = 1, numBuckets do
 		local rate = bucketList[nextBucketIndex]
@@ -214,6 +225,9 @@ local function runTick(dt: number)
 
 		local list = buckets[rate]
 		local dataList = bucketData[rate]
+		local restStamps = bucketRestStamps[rate]
+		local restCenters = bucketRestCenters[rate]
+		local restRadii = bucketRestRadii[rate]
 		local totalEntities = #list
 		if totalEntities == 0 then
 			continue
@@ -235,252 +249,298 @@ local function runTick(dt: number)
 		while processed < workQuota do
 			ctx_checkingIndex = idx
 			local entity = list[idx]
-			local data = dataList[idx]
-
-			local position
-			local strategy = data.strategy
-			if strategy == STRAT_POS then
+			-- An entity still inside the region armed for it needs no check, nor a read of its data. The region is its
+			-- clear cube, or the ball its precision allows around its last checked position
+			local position = nil
+			local standing = false
+			if restStamps[idx] == restStamp then
 				position = (entity :: BasePart).Position
-			elseif strategy == STRAT_WORLD then
-				position = (entity :: Attachment).WorldPosition
-			elseif strategy == STRAT_CFRAME then
-				local cframe = (entity :: BasePart).CFrame
-				position = cframe and cframe.Position
-			elseif strategy == STRAT_TRANSFORM then
-				local transform = (entity :: any).Transform
-				position = transform and transform.Position
-			elseif strategy == STRAT_PRIM then
-				local prim = (entity :: Model).PrimaryPart
-				position = prim and prim.Position or (entity :: Model):GetPivot().Position
-			elseif strategy == STRAT_PIVOT then
-				position = (entity :: any):GetPivot().Position
-			end
-			if not position then
-				position = NOWHERE
-			end
-
-			local needsStatic = data.needsStatic
-			local needsDynamic = data.needsDynamic
-
-			local lastPosition = data.lastPosition
-			local shouldCheck = data.logicVersion ~= logicVersion
-			local inClear = false
-
-			if not shouldCheck then
-				local clearRadius = data.clearRadius
-				if clearRadius > 0 then
-					-- False for a NaN position, which then counts as moved below
-					local offset = vector.abs(position - data.clearCenter)
-					if offset.X < clearRadius and offset.Y < clearRadius and offset.Z < clearRadius then
-						inClear = true
+				-- Never inside for a missing or NaN position
+				if position then
+					local radius = restRadii[idx]
+					local offset = position - restCenters[idx]
+					if radius > 0 then
+						local distance = vector.abs(offset)
+						standing = distance.X < radius and distance.Y < radius and distance.Z < radius
 					else
-						data.clearRadius = 0
+						standing = vector.dot(offset, offset) < -radius
+					end
+				end
+				if not standing then
+					restStamps[idx] = 0
+				end
+			end
+
+			if not standing then
+				local data = dataList[idx]
+
+				local strategy = data.strategy
+				if strategy == STRAT_POS then
+					-- Unless the rest region above read it
+					if not position then
+						position = (entity :: BasePart).Position
+					end
+				elseif strategy == STRAT_WORLD then
+					position = (entity :: Attachment).WorldPosition
+				elseif strategy == STRAT_CFRAME then
+					local cframe = (entity :: BasePart).CFrame
+					position = cframe and cframe.Position
+				elseif strategy == STRAT_TRANSFORM then
+					local transform = (entity :: any).Transform
+					position = transform and transform.Position
+				elseif strategy == STRAT_PRIM then
+					local prim = (entity :: Model).PrimaryPart
+					position = prim and prim.Position or (entity :: Model):GetPivot().Position
+				elseif strategy == STRAT_PIVOT then
+					position = (entity :: any):GetPivot().Position
+				end
+				if not position then
+					position = NOWHERE
+				end
+
+				local needsStatic = data.needsStatic
+				local needsDynamic = data.needsDynamic
+
+				local lastPosition = data.lastPosition
+				local shouldCheck = data.logicVersion ~= logicVersion
+				local inClear = false
+
+				if not shouldCheck then
+					local clearRadius = data.clearRadius
+					if clearRadius > 0 then
+						-- False for a NaN position, which then counts as moved below
+						local offset = vector.abs(position - data.clearCenter)
+						if offset.X < clearRadius and offset.Y < clearRadius and offset.Z < clearRadius then
+							inClear = true
+						else
+							data.clearRadius = 0
+						end
+					end
+
+					if not inClear then
+						local dx = position.X - lastPosition.X
+						local dy = position.Y - lastPosition.Y
+						local dz = position.Z - lastPosition.Z
+
+						-- A NaN position counts as moved, so the entity leaves its zone instead of keeping it forever
+						shouldCheck = not ((dx * dx + dy * dy + dz * dz) < data.precisionSq)
 					end
 				end
 
-				if not inClear then
-					local dx = position.X - lastPosition.X
-					local dy = position.Y - lastPosition.Y
-					local dz = position.Z - lastPosition.Z
-
-					-- A NaN position counts as moved, so the entity leaves its zone instead of keeping it forever
-					shouldCheck = not ((dx * dx + dy * dy + dz * dz) < data.precisionSq)
+				if not shouldCheck and needsDynamic and data.dynamicVersion ~= dynamicVersion then
+					if inClear then
+						local center, extent = data.clearCenter, vector.one * data.clearRadius
+						shouldCheck = touchesBox(
+							dynamicChanges,
+							data.dynamicVersion,
+							dynamicVersion,
+							center - extent,
+							center + extent
+						)
+					else
+						shouldCheck =
+							touches(dynamicChanges, data.dynamicVersion, dynamicVersion, position, lastPosition)
+					end
+					if not shouldCheck then
+						data.dynamicVersion = dynamicVersion
+					end
 				end
-			end
 
-			if not shouldCheck and needsDynamic and data.dynamicVersion ~= dynamicVersion then
-				if inClear then
-					local center, extent = data.clearCenter, vector.one * data.clearRadius
-					shouldCheck = touchesBox(
-						dynamicChanges,
-						data.dynamicVersion,
-						dynamicVersion,
-						center - extent,
-						center + extent
-					)
-				else
-					shouldCheck = touches(dynamicChanges, data.dynamicVersion, dynamicVersion, position, lastPosition)
+				if not shouldCheck and needsStatic and data.staticVersion ~= staticVersion then
+					if inClear then
+						local center, extent = data.clearCenter, vector.one * data.clearRadius
+						shouldCheck = touchesBox(
+							staticChanges,
+							data.staticVersion,
+							staticVersion,
+							center - extent,
+							center + extent
+						)
+					else
+						shouldCheck = touches(staticChanges, data.staticVersion, staticVersion, position, lastPosition)
+					end
+					if not shouldCheck then
+						data.staticVersion = staticVersion
+					end
 				end
-				if not shouldCheck then
+
+				if shouldCheck and Routing.profilesDirty and dirtyProfiles[entity] then
+					data.logicVersion = UNCHECKED_VERSION
+					data.clearRadius = 0
+					shouldCheck = false
+				elseif not shouldCheck then
+					-- Only entities read through Position rest, as the check above reads them without their data
+					if inClear then
+						data.lastPosition = position
+						if strategy == STRAT_POS then
+							restStamps[idx] = restStamp
+							restCenters[idx] = data.clearCenter
+							restRadii[idx] = data.clearRadius
+						end
+					elseif strategy == STRAT_POS and data.precisionSq > 0 then
+						restStamps[idx] = restStamp
+						restCenters[idx] = lastPosition
+						restRadii[idx] = -data.precisionSq
+					end
+				end
+
+				if shouldCheck then
+					local moved = vector.abs(position - lastPosition)
+					data.lastPosition = position
 					data.dynamicVersion = dynamicVersion
-				end
-			end
-
-			if not shouldCheck and needsStatic and data.staticVersion ~= staticVersion then
-				if inClear then
-					local center, extent = data.clearCenter, vector.one * data.clearRadius
-					shouldCheck =
-						touchesBox(staticChanges, data.staticVersion, staticVersion, center - extent, center + extent)
-				else
-					shouldCheck = touches(staticChanges, data.staticVersion, staticVersion, position, lastPosition)
-				end
-				if not shouldCheck then
+					data.logicVersion = logicVersion
 					data.staticVersion = staticVersion
-				end
-			end
 
-			if shouldCheck and Routing.profilesDirty and dirtyProfiles[entity] then
-				data.logicVersion = UNCHECKED_VERSION
-				data.clearRadius = 0
-				shouldCheck = false
-			elseif inClear and not shouldCheck then
-				data.lastPosition = position
-			end
+					local current = data.activeObserverMemberships
+					local soleObserverId = data.soleObserver
 
-			if shouldCheck then
-				local moved = vector.abs(position - lastPosition)
-				data.lastPosition = position
-				data.dynamicVersion = dynamicVersion
-				data.logicVersion = logicVersion
-				data.staticVersion = staticVersion
-
-				local current = data.activeObserverMemberships
-				local soleObserverId = data.soleObserver
-
-				if soleObserverId then
-					local observer = observers[soleObserverId]
-					local currentZoneId = current[soleObserverId]
-					local zoneIdx = nil
-					if observer and observer.enabled then
-						-- The entity keeps its zone while that zone holds it, else takes the first one that does,
-						-- dynamic zones first
-						if currentZoneId and stillHolds(currentZoneId, soleObserverId, position) then
-							zoneIdx = currentZoneId
-						else
-							ctx_soleObserverId = soleObserverId
-							local slot = if needsDynamic then firstLeaf(dynamicTree, position, acceptsSoleHit) else nil
-							if not slot and needsStatic then
-								slot = firstLeaf(staticTree, position, acceptsSoleHit)
-								if not slot and recentTree.count > 0 then
-									slot = firstLeaf(recentTree, position, acceptsSoleHit)
+					if soleObserverId then
+						local observer = observers[soleObserverId]
+						local currentZoneId = current[soleObserverId]
+						local zoneIdx = nil
+						if observer and observer.enabled then
+							-- The entity keeps its zone while that zone holds it, else takes the first one that does,
+							-- dynamic zones first
+							if currentZoneId and stillHolds(currentZoneId, soleObserverId, position) then
+								zoneIdx = currentZoneId
+							else
+								ctx_soleObserverId = soleObserverId
+								local slot = if needsDynamic
+									then firstLeaf(dynamicTree, position, acceptsSoleHit)
+									else nil
+								if not slot and needsStatic then
+									slot = firstLeaf(staticTree, position, acceptsSoleHit)
+									if not slot and recentTree.count > 0 then
+										slot = firstLeaf(recentTree, position, acceptsSoleHit)
+									end
+								end
+								if slot then
+									zoneIdx = zoneSlotIds[slot]
 								end
 							end
-							if slot then
-								zoneIdx = zoneSlotIds[slot]
+						end
+
+						if zoneIdx == nil then
+							if currentZoneId then
+								exitMembership(soleObserverId, entity, data)
+							end
+						elseif zoneIdx ~= currentZoneId then
+							-- No callback ran since this entity's check began, so the observer is still enabled and
+							-- attached to the zone (both checked above), and the entity's links are unchanged
+							local zone = zoneIdToZoneObj[zoneIdx]
+							if zone then
+								local soleObserver = observer :: Types.InternalObserver
+								moveMembership(soleObserverId, entity, data, zoneIdx)
+								fireCallback(
+									if currentZoneId
+										then soleObserver.transitionedCallbacks
+										else soleObserver.enteredCallbacks,
+									soleObserverId,
+									References.linked and entityToReference[entity] or entity,
+									zone,
+									entity,
+									soleObserver.safety,
+									zoneIdx
+								)
 							end
 						end
-					end
+					else
+						ctx_linkedObservers = data.linkedObservers :: { [number]: true }
+						ctx_currentMemberships = current
 
-					if zoneIdx == nil then
-						if currentZoneId then
-							exitMembership(soleObserverId, entity, data)
+						ctx_cCount = 0
+						ctx_highestWin = -math.huge
+
+						if needsDynamic then
+							queryTree(dynamicTree, position)
 						end
-					elseif zoneIdx ~= currentZoneId then
-						-- No callback ran since this entity's check began, so the observer is still enabled and
-						-- attached to the zone (both checked above), and the entity's links are unchanged
-						local zone = zoneIdToZoneObj[zoneIdx]
-						if zone then
-							local soleObserver = observer :: Types.InternalObserver
-							moveMembership(soleObserverId, entity, data, zoneIdx)
+
+						if needsStatic then
+							queryTree(staticTree, position)
+							if recentTree.count > 0 then
+								queryTree(recentTree, position)
+							end
+						end
+
+						for observerId in current do
+							local newPri = ctx_candidatePriority[observerId]
+							if newPri and newPri >= ctx_highestWin then
+								continue
+							end
+
+							exitMembership(observerId, entity, data)
+						end
+
+						for i = 1, ctx_cCount do
+							local observerId = ctx_candidateList[i]
+							local priority = ctx_candidatePriority[observerId]
+							local zoneIdx = ctx_candidateIndex[observerId]
+
+							ctx_candidatePriority[observerId] = nil
+							ctx_candidateIndex[observerId] = nil
+							ctx_candidateList[i] = nil
+
+							local observer = observers[observerId]
+							if not observer then
+								continue
+							end
+
+							if priority < ctx_highestWin then
+								continue
+							end
+
+							local currentZoneId = current[observerId]
+							if currentZoneId == zoneIdx then
+								continue
+							end
+
+							local zone = zoneIdToZoneObj[zoneIdx]
+							if data.dropped or not zone then
+								continue
+							end
+
+							if
+								not observer.enabled
+								or not isAttachedTo(zone.slot, observerId)
+								or (
+									Routing.profilesDirty
+									and dirtyProfiles[entity]
+									and not isSubscribed(entity, observerId)
+								)
+							then
+								data.logicVersion = UNCHECKED_VERSION
+								continue
+							end
+
+							moveMembership(observerId, entity, data, zoneIdx)
+
+							local reference = entityToReference[entity] or entity
 							fireCallback(
-								if currentZoneId
-									then soleObserver.transitionedCallbacks
-									else soleObserver.enteredCallbacks,
-								soleObserverId,
-								References.linked and entityToReference[entity] or entity,
+								if currentZoneId then observer.transitionedCallbacks else observer.enteredCallbacks,
+								observerId,
+								reference,
 								zone,
 								entity,
-								soleObserver.safety,
+								observer.safety,
 								zoneIdx
 							)
 						end
 					end
-				else
-					ctx_linkedObservers = data.linkedObservers :: { [number]: true }
-					ctx_currentMemberships = current
-
-					ctx_cCount = 0
-					ctx_highestWin = -math.huge
-
-					if needsDynamic then
-						queryTree(dynamicTree, position)
+					if Routing.profilesDirty and dirtyProfiles[entity] then
+						data.logicVersion = UNCHECKED_VERSION
+						data.clearRadius = 0
+					elseif
+						moved.X < CLEAR_AFTER_MOVE
+						and moved.Y < CLEAR_AFTER_MOVE
+						and moved.Z < CLEAR_AFTER_MOVE
+						-- When every dynamic zone moves, the next tick undoes any clear cube near one
+						and not (needsDynamic and ZoneShapes.dynamicChurn)
+					then
+						data.clearRadius = clearRadiusAt(position, MAX_CLEAR_RADIUS, needsStatic, needsDynamic)
+						data.clearCenter = position
+					else
+						data.clearRadius = 0
 					end
-
-					if needsStatic then
-						queryTree(staticTree, position)
-						if recentTree.count > 0 then
-							queryTree(recentTree, position)
-						end
-					end
-
-					for observerId in current do
-						local newPri = ctx_candidatePriority[observerId]
-						if newPri and newPri >= ctx_highestWin then
-							continue
-						end
-
-						exitMembership(observerId, entity, data)
-					end
-
-					for i = 1, ctx_cCount do
-						local observerId = ctx_candidateList[i]
-						local priority = ctx_candidatePriority[observerId]
-						local zoneIdx = ctx_candidateIndex[observerId]
-
-						ctx_candidatePriority[observerId] = nil
-						ctx_candidateIndex[observerId] = nil
-						ctx_candidateList[i] = nil
-
-						local observer = observers[observerId]
-						if not observer then
-							continue
-						end
-
-						if priority < ctx_highestWin then
-							continue
-						end
-
-						local currentZoneId = current[observerId]
-						if currentZoneId == zoneIdx then
-							continue
-						end
-
-						local zone = zoneIdToZoneObj[zoneIdx]
-						if data.dropped or not zone then
-							continue
-						end
-
-						if
-							not observer.enabled
-							or not isAttachedTo(zone.slot, observerId)
-							or (
-								Routing.profilesDirty
-								and dirtyProfiles[entity]
-								and not isSubscribed(entity, observerId)
-							)
-						then
-							data.logicVersion = UNCHECKED_VERSION
-							continue
-						end
-
-						moveMembership(observerId, entity, data, zoneIdx)
-
-						local reference = entityToReference[entity] or entity
-						fireCallback(
-							if currentZoneId then observer.transitionedCallbacks else observer.enteredCallbacks,
-							observerId,
-							reference,
-							zone,
-							entity,
-							observer.safety,
-							zoneIdx
-						)
-					end
-				end
-				if Routing.profilesDirty and dirtyProfiles[entity] then
-					data.logicVersion = UNCHECKED_VERSION
-					data.clearRadius = 0
-				elseif
-					moved.X < CLEAR_AFTER_MOVE
-					and moved.Y < CLEAR_AFTER_MOVE
-					and moved.Z < CLEAR_AFTER_MOVE
-					-- When every dynamic zone moves, the next tick undoes any clear cube near one
-					and not (needsDynamic and ZoneShapes.dynamicChurn)
-				then
-					data.clearRadius = clearRadiusAt(position, MAX_CLEAR_RADIUS, needsStatic, needsDynamic)
-					data.clearCenter = position
-				else
-					data.clearRadius = 0
 				end
 			end
 

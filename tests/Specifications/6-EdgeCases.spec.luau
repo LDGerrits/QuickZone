@@ -1958,5 +1958,66 @@ return function(Tiniest: Tiniest)
 				end
 			end)
 		end)
+
+		Test('An entity resting within its precision is checked again once the precision drops.', function()
+			withCleanup(function(track)
+				local origin = Vector3.new(-31000, 0, 31000)
+				local zone = track(Zone.new({ cframe = CFrame.new(origin), size = Vector3.one * 10 }))
+				local entity = { Position = origin + Vector3.new(12, 0, 0) }
+				local group = track(Group.new({ entities = { entity }, autoClean = false }))
+				local observer = track(Observer.new({ zones = { zone }, groups = { group }, precision = 10 }))
+				settle()
+
+				-- 8 studs is within the precision, so the entity isn't checked for the move
+				entity.Position = origin + Vector3.new(4, 0, 0)
+				settle()
+				Expect(observer:getZoneOfEntity(entity)).is(nil)
+
+				observer:setPrecision(0.1)
+				settle()
+				Expect(observer:getZoneOfEntity(entity)).is(zone)
+			end)
+		end)
+
+		Test('An entity resting under one observer enters the zone of another that starts watching it.', function()
+			withCleanup(function(track)
+				local origin = Vector3.new(31000, 0, 31000)
+				local zone = track(Zone.new({ cframe = CFrame.new(origin), size = Vector3.one * 10 }))
+				local entity = { Position = origin }
+				local group = track(Group.new({ entities = { entity }, autoClean = false }))
+				track(Observer.new({ groups = { group } }))
+				local watcher = track(Observer.new({ zones = { zone } }))
+				settle()
+
+				watcher:subscribe(group)
+				settle()
+				Expect(watcher:getZoneOfEntity(entity)).is(zone)
+			end)
+		end)
+
+		Test("An entity that takes a resting entity's place in the update order still gets checked.", function()
+			withCleanup(function(track)
+				local origin = Vector3.new(31000, 0, -31000)
+				local zone = track(Zone.new({ cframe = CFrame.new(origin), size = Vector3.one * 10 }))
+				local first = { Position = origin }
+				local second = { Position = origin }
+				local group = track(Group.new({ entities = { first }, autoClean = false }))
+				-- A rate no other test uses, so the two are alone in their bucket and each update checks one of them
+				local observer = track(Observer.new({ zones = { zone }, groups = { group }, updateRate = 0.37 }))
+				for _ = 1, 3 do
+					QuickZone:update(1 / 60)
+				end
+				Expect(observer:getZoneOfEntity(first)).is(zone)
+
+				-- The second joins after the first, so removing the first moves the second into its place unchecked
+				group:add(second)
+				QuickZone:update(1 / 60)
+				group:remove(first)
+				for _ = 1, 3 do
+					QuickZone:update(1 / 60)
+				end
+				Expect(observer:getZoneOfEntity(second)).is(zone)
+			end)
+		end)
 	end)
 end

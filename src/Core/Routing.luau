@@ -24,12 +24,21 @@ Routing.bucketList = {} :: { number }
 Routing.buckets = {} :: { [number]: { Types.Entity } }
 -- Each bucket's entity data, at the same index as the entity, so the scheduler reads it without a hash lookup
 Routing.bucketData = {} :: { [number]: { Types.EntityData } }
+-- Where each bucket's entities can stay without a check, at the same index as the entity, so the scheduler skips one
+-- that stays there without reading its data: the scheduler's stamp when the region was armed (0 when none is), its
+-- center, and its radius (a cube's half size, or minus the squared radius of a ball)
+Routing.bucketRestStamps = {} :: { [number]: { number } }
+Routing.bucketRestCenters = {} :: { [number]: { Vector3 } }
+Routing.bucketRestRadii = {} :: { [number]: { number } }
 
 local dirtyProfiles = Routing.dirtyProfiles
 local dirtyTopology = Routing.dirtyTopology
 local bucketList = Routing.bucketList
 local buckets = Routing.buckets
 local bucketData = Routing.bucketData
+local bucketRestStamps = Routing.bucketRestStamps
+local bucketRestCenters = Routing.bucketRestCenters
+local bucketRestRadii = Routing.bucketRestRadii
 
 function Routing.reroute(entity: Types.Entity)
 	dirtyProfiles[entity] = true
@@ -52,19 +61,31 @@ function Routing.leaveBucket(entity: Types.Entity, data: Types.EntityData)
 		return
 	end
 
-	local dataList = bucketData[data.updateRate]
+	local rate = data.updateRate
+	local dataList = bucketData[rate]
+	local stamps = bucketRestStamps[rate]
 	local last = #bucket
 	local lastEntity = bucket[last]
 	local lastData = dataList[last]
 	bucket[idx] = lastEntity
 	dataList[idx] = lastData
+	stamps[idx] = 0
 	lastData.bucketIndex = idx
 	bucket[last] = nil
 	dataList[last] = nil
+	stamps[last] = nil
+	bucketRestCenters[rate][last] = nil
+	bucketRestRadii[rate][last] = nil
 	data.bucketIndex = 0
 end
 
 local function processProfileChange(entity: Types.Entity, data: Types.EntityData)
+	-- Its links or precision may change, and with them where it may rest
+	local stamps = bucketRestStamps[data.updateRate]
+	if stamps and data.bucketIndex > 0 then
+		stamps[data.bucketIndex] = 0
+	end
+
 	local linkedObservers = data.linkedObservers
 	if linkedObservers then
 		table.clear(linkedObservers)
@@ -110,6 +131,9 @@ local function processProfileChange(entity: Types.Entity, data: Types.EntityData
 			if not buckets[maxRate] then
 				buckets[maxRate] = {}
 				bucketData[maxRate] = {}
+				bucketRestStamps[maxRate] = {}
+				bucketRestCenters[maxRate] = {}
+				bucketRestRadii[maxRate] = {}
 				table.insert(bucketList, maxRate)
 				table.sort(bucketList, function(a: number, b: number)
 					return a > b
@@ -120,6 +144,7 @@ local function processProfileChange(entity: Types.Entity, data: Types.EntityData
 			local newIdx = #newBucket + 1
 			newBucket[newIdx] = entity
 			bucketData[maxRate][newIdx] = data
+			bucketRestStamps[maxRate][newIdx] = 0
 			data.bucketIndex = newIdx
 		end
 
@@ -234,6 +259,9 @@ function Routing.settle(onBucketDropped: (rate: number) -> ())
 		if #buckets[rate] == 0 then
 			buckets[rate] = nil
 			bucketData[rate] = nil
+			bucketRestStamps[rate] = nil
+			bucketRestCenters[rate] = nil
+			bucketRestRadii[rate] = nil
 			onBucketDropped(rate)
 			table.remove(bucketList, i)
 		end
