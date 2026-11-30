@@ -246,6 +246,9 @@ local function partsOf(container: ContainerModel): { [BasePart]: true }
 end
 
 local function reconcile(world: World, container: ContainerModel)
+	if container.destroyed then
+		return
+	end
 	local current = {}
 	local expected = partsOf(container)
 	local seen = {}
@@ -886,9 +889,11 @@ local OPERATIONS: { [string]: (world: World, rng: Random) -> boolean } = {
 		record(world, `destroy container of {container.folder.Name}`)
 		container.destroyed = true
 		local inner = {}
+		local alreadyDestroying = {}
 		for zone, owner in world.containerOf do
 			if owner == container then
 				table.insert(inner, zone)
+				alreadyDestroying[zone] = Destroyed.isDestroyed(zone)
 			end
 		end
 		for _, zone in inner do
@@ -899,7 +904,7 @@ local OPERATIONS: { [string]: (world: World, rng: Random) -> boolean } = {
 		end
 		container.zones:destroy()
 		for _, zone in inner do
-			if not Destroyed.isDead(zone) then
+			if not Destroyed.isDead(zone) and not alreadyDestroying[zone] then
 				fail(world, `destroying container of {container.folder.Name} left {describeZone(zone)}`)
 			end
 		end

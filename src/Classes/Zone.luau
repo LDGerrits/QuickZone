@@ -324,9 +324,9 @@ function Zone.fromPart(part: BasePart, config: PartsConfig?): Types.Zone
 
 	local shapeId = getShapeEnumValue(part)
 
-	local isDynamic = config ~= nil and not not config.isDynamic
+	local isDynamic = if config then not not config.isDynamic else false
 	local metadata = config and config.metadata
-	local autoSync = config ~= nil and not not config.autoSync
+	local autoSync = if config then not not config.autoSync else false
 
 	return newZoneInternal(part.CFrame, part.ExtentsSize, shapeId, part, isDynamic, metadata, autoSync)
 end
