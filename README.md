@@ -57,7 +57,7 @@
 
 ## Benchmarks
 
-Milliseconds of CPU per frame with 500 moving entities, lower is better.
+Milliseconds of CPU per frame with 500 moving entities. At 60 FPS, a whole frame has 16.7 ms.
 
 | Zones | QuickZone | SimpleZone | ZonePlus |
 | --- | --- | --- | --- |
