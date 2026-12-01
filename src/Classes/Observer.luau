@@ -37,11 +37,10 @@ local function checkUpdateRate(hz: any): number
 end
 
 local function checkPrecision(n: any): number
-	if type(n) ~= 'number' or n ~= n then
-		Log.fatal('precision must be a number, got %s.', nil, tostring(n))
+	if type(n) ~= 'number' or not (n >= 0) then
+		Log.fatal('precision must be non-negative.', nil)
 	end
-	-- Only the distance matters, so a negative precision counts as its size
-	return math.abs(n)
+	return n
 end
 
 local function checkGroup(group: any)
