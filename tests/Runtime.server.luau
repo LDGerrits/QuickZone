@@ -10,10 +10,17 @@ local Invariants = require(TestFolder.Invariants)
 
 local tests = Tiniest.collect_tests_from_hierarchy(SpecificationsFolder)
 
+-- Studio stops a script that runs for 10 seconds without yielding, and some tests take seconds each
+local lastYield = os.clock()
+
 -- Every test also leaves QuickZone's internal tables consistent
 for _, test in tests do
 	local run = test.run
 	test.run = function()
+		if os.clock() - lastYield > 2 then
+			task.wait()
+			lastYield = os.clock()
+		end
 		run()
 		local problems = Invariants.check()
 		if problems then
