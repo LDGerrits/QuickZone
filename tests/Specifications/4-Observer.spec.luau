@@ -1598,7 +1598,12 @@ return function(Tiniest: Tiniest)
 				end
 
 				local group = Group.new({ entities = entities, autoClean = false })
-				local observer = Observer.new({ zones = zones, groups = { group }, precision = 0, safety = false })
+				local observer = Observer.new({
+					zones = zones :: { QuickZone.Zone | QuickZone.Zones },
+					groups = { group },
+					precision = 0,
+					safety = false,
+				})
 				local previousZones = {}
 
 				-- Every entity is evaluated in one tick

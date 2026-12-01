@@ -856,7 +856,7 @@ local OPERATIONS: { [string]: (world: World, rng: Random) -> boolean } = {
 	end,
 
 	movePart = function(world, rng)
-		local zones = {}
+		local zones: { any } = {}
 		for _, zone in world.zones do
 			if world.partOf[zone] then
 				table.insert(zones, zone)
@@ -980,7 +980,7 @@ local OPERATIONS: { [string]: (world: World, rng: Random) -> boolean } = {
 		if not model then
 			return false
 		end
-		local attached = {}
+		local attached: { ContainerModel } = {}
 		for _, container in liveContainers(world) do
 			if model.containers[container] then
 				table.insert(attached, container)

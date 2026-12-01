@@ -88,8 +88,12 @@ return function(Tiniest: Tiniest)
 					entities[i] = { Position = origin + Util.randomOffset(rng, 45) }
 				end
 				local group = track(Group.new({ entities = entities, autoClean = false }))
-				local observer =
-					track(Observer.new({ zones = normal, groups = { group }, precision = 0, safety = false }))
+				local observer = track(Observer.new({
+					zones = normal :: { Types.Zone | Types.Zones },
+					groups = { group },
+					precision = 0,
+					safety = false,
+				}))
 				for _, zone in degenerate do
 					observer:attach(zone)
 				end
@@ -1050,7 +1054,7 @@ return function(Tiniest: Tiniest)
 						)
 					end
 				end
-				local observer = track(Observer.new({ zones = zones, groups = {} }))
+				local observer = track(Observer.new({ zones = zones :: { Types.Zone | Types.Zones }, groups = {} }))
 				QuickZone:rebuild()
 
 				local mismatch
