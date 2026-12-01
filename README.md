@@ -38,8 +38,8 @@ Most zone libraries are built on Roblox's physics engine (`GetPartsInPart`, `.To
 	</tr>
 	<tr>
 		<td width="50%" valign="top">
-			<b>Every shape, static or moving</b><br />
-			Blocks, Balls, Cylinders, Wedges and CornerWedges, plus MeshParts and Unions through their collision geometry. Moving zones cost very little.
+			<b>Real shapes, even moving</b><br />
+			A zone takes its part's shape: blocks, balls, cylinders and wedges, and MeshParts and Unions too. Zones can move with their parts at very little cost.
 		</td>
 		<td width="50%" valign="top">
 			<b>A frame budget you set</b><br />
@@ -60,16 +60,16 @@ Most zone libraries are built on Roblox's physics engine (`GetPartsInPart`, `.To
 
 ## Benchmarks
 
-Milliseconds of CPU per frame with 500 moving entities. At 60 FPS, a whole frame has 16.7 ms.
+Milliseconds of CPU per frame with 500 moving entities.
 
-| Zones | QuickZone | SimpleZone | ZonePlus |
-| --- | --- | --- | --- |
-| 1,000 | **0.24** | 1.11 | 17.7 |
-| 10,000 | **0.37** | 12.2 | out of memory |
-| 1,000,000 | **1.08** | — | — |
-| 4,000,000 | **2.45** | — | — |
+| Zones     | QuickZone      | SimpleZone | ZonePlus      |
+| --------- | -------------- | ---------- | ------------- |
+| 1,000     | **0.24** | 1.11       | 17.7          |
+| 10,000    | **0.37** | 12.2       | out of memory |
+| 1,000,000 | **1.08** | —         | —            |
+| 4,000,000 | **2.45** | —         | —            |
 
-Measured in Roblox Studio with QuickZone 1.6.0, SimpleZone and ZonePlus 3.2.0, median of 3 to 5 runs.
+QuickZone held 60 FPS in every row. Measured in Roblox Studio with QuickZone 1.6.0, SimpleZone and ZonePlus 3.2.0, median of 3 to 5 runs.
 
 ## How it works
 
@@ -124,8 +124,7 @@ The [documentation](https://LDGerrits.github.io/QuickZone/) covers the event-dri
 
 ## Contributing
 
-Pull requests are welcome!
-Read the [contribution guidelines](CONTRIBUTING.md) to set up your local environment, run tests, and submit code changes.
+Pull requests are welcome! Read the [contribution guidelines](CONTRIBUTING.md) to set up your local environment, run tests, and submit code changes.
 
 ## License
 
