@@ -258,7 +258,7 @@ local function runTick(dt: number)
 
 		while processed < workQuota do
 			ctx_checkingIndex = idx
-			local entity = list[idx]
+			local entity: any = list[idx]
 			local position = nil
 			local standing = false
 			local stamp = restStamps[idx]
@@ -268,10 +268,10 @@ local function runTick(dt: number)
 					local radius = restRadii[idx]
 					local offset = position - restCenters[idx]
 					if radius > 0 then
-						local distance = vector.abs(offset)
+						local distance: Vector3 = vector.abs(offset :: any) :: any
 						standing = distance.X < radius and distance.Y < radius and distance.Z < radius
 					else
-						standing = vector.dot(offset, offset) < -radius
+						standing = vector.dot(offset :: any, offset :: any) < -radius
 					end
 				end
 				if not standing then
@@ -316,7 +316,7 @@ local function runTick(dt: number)
 					local clearRadius = data.clearRadius
 					if clearRadius > 0 then
 						-- False for a NaN position, which then counts as moved below
-						local offset = vector.abs(position - data.clearCenter)
+						local offset: Vector3 = vector.abs((position - data.clearCenter) :: any) :: any
 						if offset.X < clearRadius and offset.Y < clearRadius and offset.Z < clearRadius then
 							inClear = true
 						else
@@ -336,7 +336,8 @@ local function runTick(dt: number)
 
 				if not shouldCheck and needsDynamic and data.dynamicVersion ~= dynamicVersion then
 					if inClear then
-						local center, extent = data.clearCenter, vector.one * data.clearRadius
+						local center: Vector3, extent: Vector3 =
+							data.clearCenter, (vector.one :: any) * data.clearRadius
 						shouldCheck = touchesBox(
 							dynamicChanges,
 							data.dynamicVersion,
@@ -355,7 +356,8 @@ local function runTick(dt: number)
 
 				if not shouldCheck and needsStatic and data.staticVersion ~= staticVersion then
 					if inClear then
-						local center, extent = data.clearCenter, vector.one * data.clearRadius
+						local center: Vector3, extent: Vector3 =
+							data.clearCenter, (vector.one :: any) * data.clearRadius
 						shouldCheck = touchesBox(
 							staticChanges,
 							data.staticVersion,
@@ -392,7 +394,7 @@ local function runTick(dt: number)
 				end
 
 				if shouldCheck then
-					local moved = vector.abs(position - lastPosition)
+					local moved: Vector3 = vector.abs((position - lastPosition) :: any) :: any
 					data.lastPosition = position
 					data.dynamicVersion = dynamicVersion
 					data.logicVersion = logicVersion

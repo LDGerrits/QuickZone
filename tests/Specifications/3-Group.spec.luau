@@ -394,7 +394,7 @@ return function(Tiniest: Tiniest)
 	Describe('Group:iterEntities', function()
 		Test('Yields every member once.', function()
 			local count = 0
-			local seen = {}
+			local seen: { [BasePart]: number } = {}
 			local parts = CreateParts(3)
 			local group = Group.new({ entities = parts })
 
@@ -455,7 +455,7 @@ return function(Tiniest: Tiniest)
 		Test('Both HumanoidRootPart and player is in the group.', function()
 			local group = Group.players()
 
-			Expect(group:contains(character.HumanoidRootPart)).is_true()
+			Expect(group:contains((character :: any).HumanoidRootPart)).is_true()
 			Expect(group:contains(player)).is_true()
 			group:destroy()
 		end)

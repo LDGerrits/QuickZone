@@ -63,7 +63,12 @@ function Destroyed.connect(object: Destroyable, callback: () -> ()): () -> ()
 	object.onDestroyCallbacks = callbacks
 	table.insert(callbacks, callback)
 
+	local connected = true
 	return function()
+		if not connected then
+			return
+		end
+		connected = false
 		local idx = table.find(callbacks, callback)
 		if idx then
 			table.remove(callbacks, idx)

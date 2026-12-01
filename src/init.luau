@@ -1,5 +1,5 @@
 --!strict
--- QuickZone v1.6.0
+-- QuickZone v1.6.0-beta.1
 -- https://github.com/LDGerrits/QuickZone
 -- MIT License, Copyright (c) 2026 Loek Gerrits
 --[=[
