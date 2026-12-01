@@ -92,6 +92,8 @@ QuickZone = "ldgerrits/quickzone@1.6.0-beta.1"
 
 **roblox-ts:** `npm i @rbxts/quickzone@1.6.0-beta.1`
 
+**Creator Store:** get the [QuickZone model](https://create.roblox.com/store/asset/96553484189609/QuickZone) and insert it from the Toolbox into ReplicatedStorage.
+
 **Manually:** download the `.rbxm` from [Releases](https://github.com/LDGerrits/QuickZone/releases) and drag it into ReplicatedStorage.
 
 ## Usage
