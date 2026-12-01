@@ -1849,6 +1849,15 @@ return function(Tiniest: Tiniest)
 						Expect(group:contains(player)).is_true()
 						Expect(group:getEntities()[1]).is(player)
 						Expect(observer:getZoneOfPlayer(player)).is(zone)
+
+						-- Still subscribed, so the group follows the player's next character
+						player:LoadCharacterAsync()
+						local newHrp = waitForCharacter():FindFirstChild('HumanoidRootPart') :: BasePart
+						task.wait()
+						Expect(newHrp ~= hrp).is_true()
+						Expect(QuickZone:getEntityOfReference(player)).is(newHrp)
+						Expect(table.find(QuickZone:getGroupsOfEntity(newHrp), group) ~= nil).is_true()
+						Expect(#group:getEntities()).is(1)
 					end)
 				end
 			end
