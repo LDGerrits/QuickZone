@@ -11,7 +11,7 @@
 	Track anything with a position across millions of zones at 60 FPS.
 </p>
 <p align="center">
-	<a href="https://github.com/LDGerrits/QuickZone/releases"><img alt="Release" src="https://img.shields.io/github/v/release/LDGerrits/QuickZone?style=flat-square&label=release" /></a>
+	<a href="https://github.com/LDGerrits/QuickZone/releases"><img alt="Release" src="https://img.shields.io/github/v/release/LDGerrits/QuickZone?include_prereleases&style=flat-square&label=release" /></a>
 	<a href="https://www.npmjs.com/package/@rbxts/quickzone"><img alt="npm" src="https://img.shields.io/npm/v/@rbxts/quickzone?style=flat-square&label=npm" /></a>
 	<a href="https://LDGerrits.github.io/QuickZone/"><img alt="Documentation" src="https://img.shields.io/badge/docs-website-blueviolet?style=flat-square" /></a>
 	<a href="LICENSE.md"><img alt="License" src="https://img.shields.io/github/license/LDGerrits/QuickZone?style=flat-square" /></a>
@@ -62,18 +62,20 @@ Most zone libraries are built on Roblox's physics engine (`GetPartsInPart`, `.To
 
 Milliseconds of CPU per frame with 500 moving entities.
 
-| Zones     | QuickZone      | SimpleZone | ZonePlus      |
-| --------- | -------------- | ---------- | ------------- |
-| 1,000     | **0.24** | 1.11       | 17.7          |
-| 10,000    | **0.37** | 12.2       | out of memory |
-| 1,000,000 | **1.08** | —         | —            |
-| 4,000,000 | **2.45** | —         | —            |
+| Zones     | QuickZone | SimpleZone | ZonePlus |
+| --------- | --------- | ---------- | -------- |
+| 1,000     | **0.24**  | 1.11       | 17.7     |
+| 10,000    | **0.37**  | 12.2       | ✗        |
+| 1,000,000 | **1.08**  | ✗          | ✗        |
+| 4,000,000 | **2.45**  | ✗          | ✗        |
 
-QuickZone held 60 FPS in every row. Measured in Roblox Studio with QuickZone 1.6.0, SimpleZone and ZonePlus 3.2.0, median of 3 to 5 runs.
+✗ means the library can't handle that many zones: ZonePlus runs out of memory, and SimpleZone gets slower with every zone it has. QuickZone held 60 FPS in every row.
+
+Measured in Roblox Studio with QuickZone 1.6.0-beta.1, SimpleZone and ZonePlus 3.2.0, median of 3 to 5 runs.
 
 ## How it works
 
-QuickZone separates where you track (Zones), who you track (Groups) and how you respond (Observers). An observer subscribes to groups and attaches to zones, and the scheduler checks its entities within the frame budget you set.
+QuickZone separates where you track (Zones), who you track (Groups) and how you respond (Observers). An observer subscribes to groups and attaches to zones, and the scheduler checks its entities within the frame budget you set. Each entity is checked as one point: a part's centre, a model's pivot, or an attachment's position.
 
 <p align="center">
 	<img src="docs/topology_quickzone.png" alt="Zones, Groups and Observers: observers attach to zones and subscribe to groups, and fire onEnter, observe and onExit" width="740" />
@@ -85,10 +87,10 @@ QuickZone separates where you track (Zones), who you track (Groups) and how you 
 
 ```toml
 [dependencies]
-QuickZone = "ldgerrits/quickzone@1.6.0"
+QuickZone = "ldgerrits/quickzone@1.6.0-beta.1"
 ```
 
-**roblox-ts:** `npm i @rbxts/quickzone`
+**roblox-ts:** `npm i @rbxts/quickzone@1.6.0-beta.1`
 
 **Manually:** download the `.rbxm` from [Releases](https://github.com/LDGerrits/QuickZone/releases) and drag it into ReplicatedStorage.
 
@@ -120,7 +122,7 @@ observer:observe(function(player, zone)
 end)
 ```
 
-The [documentation](https://LDGerrits.github.io/QuickZone/) covers the event-driven and polling approaches, and the full API.
+The [usage guide](https://LDGerrits.github.io/QuickZone/docs/usage) covers the event-driven and polling approaches, and the [API reference](https://LDGerrits.github.io/QuickZone/api/QuickZone) lists everything else.
 
 ## Contributing
 
