@@ -479,11 +479,9 @@ export type LeafRadius = (
 	maxZ: number
 ) -> number
 
---[=[
-	The largest r, up to maxRadius, such that no leaf can change between point and any position closer than r on every
-	axis. A leaf whose box doesn't hold the point limits r to its distance from the point. A leaf whose box holds it
-	asks leafRadius, which returns how far the point can move before it might cross that leaf's shape (0 if unknown).
-]=]
+-- The largest r, up to maxRadius, such that no leaf can change between point and any position closer than r on every
+-- axis. A leaf whose box doesn't hold the point limits r to its distance from the point. A leaf whose box holds it
+-- asks leafRadius, which returns how far the point can move before it might cross that leaf's shape (0 if unknown).
 function LinearBVH.clearRadius(tree: Types.Tree, point: Vector3, maxRadius: number, leafRadius: LeafRadius): number
 	local buf = tree.buffer
 	local endOffset = tree.count * NODE_SIZE
