@@ -21,7 +21,9 @@ local Zones = require(script.Parent.Zones)
 local checkZone = Checks.checkZone
 
 local function checkPriority(p: any): number
-	if type(p) ~= 'number' or p ~= p then
+	if p == nil then
+		return 0
+	elseif type(p) ~= 'number' or p ~= p then
 		Log.fatal('priority must be a number, got %s.', nil, tostring(p))
 	end
 	return p
@@ -35,10 +37,11 @@ local function checkUpdateRate(hz: any): number
 end
 
 local function checkPrecision(n: any): number
-	if type(n) ~= 'number' or not (n >= 0) then
-		Log.fatal('precision must be non-negative.', nil)
+	if type(n) ~= 'number' or n ~= n then
+		Log.fatal('precision must be a number, got %s.', nil, tostring(n))
 	end
-	return n
+	-- Only the distance matters, so a negative precision counts as its size
+	return math.abs(n)
 end
 
 local function checkGroup(group: any)
@@ -47,9 +50,6 @@ local function checkGroup(group: any)
 		and (Registry.groups[group.id] == group or Destroyed.isDestroyed(group))
 	if not isGroup then
 		Log.fatal('Expected a Group, got %s.', nil, tostring(group))
-	end
-	if Destroyed.isDestroyed(group) then
-		Log.fatal('Group %d is destroyed.', nil, group.id)
 	end
 end
 
@@ -183,7 +183,10 @@ end
 ]=]
 function Observer.subscribe(self: Types.InternalObserver, group: Types.InternalGroup): Types.Observer
 	checkGroup(group)
-	if Destroyed.isDestroyed(self) then
+	if Destroyed.isDestroyed(group) then
+		Log.warn('Group %d is destroyed, so observer %d does not subscribe to it.', nil, group.id, self.id)
+		return self
+	elseif Destroyed.isDestroyed(self) then
 		return self
 	end
 	self.hasSubscribed = true

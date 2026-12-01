@@ -730,8 +730,12 @@ return function(Tiniest: Tiniest)
 					Expect(pcall(observer.unsubscribe, observer, group)).is_true()
 					Expect(#fromCallback).is(2)
 					Expect(table.find(fromCallback, false)).is(nil)
-					-- Subscribing a destroyed group is still a mistake
-					Expect(refuses('destroyed', observer.subscribe, observer, group)).is_true()
+					-- Subscribing a destroyed group does nothing either, and says so
+					local warnings = Util.captureWarnings(function()
+						observer:subscribe(group)
+					end)
+					Expect(#warnings).is(1)
+					Expect(#observer:getGroups()).is(0)
 				end)
 			end
 		)
