@@ -88,7 +88,7 @@ local ObserverEvents = {}
 ]=]
 function ObserverEvents.observe(
 	self: Types.InternalObserver,
-	callback: (any, Types.Zone, Types.Entity) -> (() -> ())?
+	callback: (any, Types.Zone, Types.Entity) -> ...(() -> ())?
 ): () -> ()
 	checkCallback(callback)
 	local cleanups = {} :: { [Types.Entity]: () -> () }
@@ -199,7 +199,7 @@ end
 ]=]
 function ObserverEvents.observePlayer(
 	self: Types.InternalObserver,
-	callback: (Player, Types.Zone, Types.Entity) -> (() -> ())?
+	callback: (Player, Types.Zone, Types.Entity) -> ...(() -> ())?
 ): () -> ()
 	return self:observe(forPlayers(callback))
 end
@@ -269,7 +269,7 @@ end
 ]=]
 function ObserverEvents.observeLocalPlayer(
 	self: Types.InternalObserver,
-	callback: (Types.Zone, Types.Entity) -> (() -> ())?
+	callback: (Types.Zone, Types.Entity) -> ...(() -> ())?
 ): () -> ()
 	return self:observe(forLocalPlayer('observeLocalPlayer', callback))
 end
@@ -341,7 +341,7 @@ end
 ]=]
 function ObserverEvents.observeGroup(
 	self: Types.InternalObserver,
-	callback: (Types.Group, Types.Zone, Types.Entity) -> (() -> ())?
+	callback: (Types.Group, Types.Zone, Types.Entity) -> ...(() -> ())?
 ): () -> ()
 	checkCallback(callback)
 	local observerId = self.id
