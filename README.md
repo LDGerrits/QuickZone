@@ -21,64 +21,21 @@
 </p>
 <!--moonwave-hide-before-this-line-->
 
-## Why QuickZone?
+## Why use QuickZone?
 
-- **No physics engine** — Zone libraries built on `GetPartsInPart` or `.Touched` tie your logic to collision meshes, and their cost grows with every zone you add. QuickZone uses plain geometry and a Linear Bounding Volume Hierarchy (LBVH) instead, so it scales as *O(N log Z)*: the number of entities drives the cost, and the number of zones barely matters.
-- **Clean architecture** — Groups say *what* you track, Zones say *where*, and Observers say *how* you respond. No monolithic, instance-bound zone objects.
-- **Your workflow** — Use events, declarative lifecycles, or zero-allocation iterators for ECS. QuickZone fits all three.
-- **Predictable cost** — A budgeted scheduler spreads work across frames and stops at the CPU time you allow, and the update loop produces virtually no garbage.
-- **Tested** — A unit test suite covers every system.
+**The Physics Bottleneck.** Traditional zone libraries act as wrappers for Roblox's physics engine (e.g., `GetPartsInPart` or `.Touched`), binding spatial logic to collision meshes. This results in expensive geometry calculations, unpredictable overhead, low flexibility, and much worse performance as the number of zones grows. 
 
-| 500 entities, 10,000 zones | QuickZone | ZonePlus | SimpleZone | QuickBounds |
-| --- | --- | --- | --- | --- |
-| FPS | **59.25** | 3.84 | 5.53 | 58.95 |
-| Events/s | **643** | 627 | 519 | 328 |
-| Memory (MB) | 18.57 | 4230 | 99.79 | **17.62** |
+**Clean Architecture.** By separating *what* you track (Groups), *where* you track them (Zones), and *how* you respond (Observers), QuickZone eliminates monolithic, instance-bound logic and keeps your codebase clean. 
 
-See the [benchmarks](https://LDGerrits.github.io/QuickZone/docs/intro#performance-benchmarks) for the setup and an entity-heavy test.
+**Physics-Free Scaling.** QuickZone achieves *O(N log Z)* scaling by bypassing the physics engine in favor of pure geometric math and a custom Linear Bounding Volume Hierarchy (LBVH). Performance is driven by the number of entities, while the number of zones is virtually irrelevant.
 
-## Installation
+**Agnostic.** Whether you prefer classic event-driven programming, robust lifecycle management, or zero-allocation iterators for ECS architectures, QuickZone can fit your workflow.
 
-With Wally, add QuickZone to your `wally.toml`:
+**Total Performance Control.** The runtime cost is in your control. A budgeted scheduler smears entity processing across frames and stops once the CPU time you allow is used up. Paired with contiguous arrays that produce virtually zero garbage collection (GC) pressure, QuickZone produces a flat, predictable performance profile.
 
-```toml
-[dependencies]
-QuickZone = "ldgerrits/quickzone@1.6.0"
-```
+**Unit Tested.** A rigorous unit testing suite ensures stable and predictable behavior across all systems.
 
-For roblox-ts, run `npm i @rbxts/quickzone`. Or download the `.rbxm` from [Releases](https://github.com/LDGerrits/QuickZone/releases) and drop it into ReplicatedStorage.
-
-## Quick start
-
-Lower the gravity for the local player inside every part tagged `AntiGravity`:
-
-```lua
-local QuickZone = require(game.ReplicatedStorage.QuickZone)
-local Zone, Group, Observer = QuickZone.Zone, QuickZone.Group, QuickZone.Observer
-
-local observer = Observer.new({
-	groups = { Group.localPlayer() },
-	zones = { Zone.fromTag('AntiGravity') },
-})
-
-observer:observe(function(player, zone)
-	local hrp = player.Character and player.Character:FindFirstChild('HumanoidRootPart')
-	if not hrp then return end
-
-	local force = Instance.new('BodyForce')
-	force.Force = Vector3.new(0, hrp.AssemblyMass * workspace.Gravity * 0.6, 0)
-	force.Parent = hrp
-
-	-- Runs when the player leaves the zone
-	return function()
-		force:Destroy()
-	end
-end)
-```
-
-The [usage guide](https://LDGerrits.github.io/QuickZone/docs/usage) covers the event-driven and polling styles.
-
-## Features
+## What it offers
 
 - **Endless Scale**: The number of zones barely affects per-frame cost, because each lookup walks the LBVH in *O(log Z)*. Maintain 60 FPS even with over a million zones in your game.
 
@@ -97,6 +54,34 @@ The [usage guide](https://LDGerrits.github.io/QuickZone/docs/usage) covers the e
 - **Minimal GC Pressure**: The spatial update loop reuses its arrays and tree nodes instead of allocating new tables, so QuickZone produces virtually zero garbage and avoids memory-related stutters.
 
 - **Dynamic Zones**: Use moving zones at very little cost. QuickZone maintains separate Static and Dynamic LBVHs for maximum efficiency.
+
+## Benchmarks
+
+Milliseconds of CPU per frame, lower is better. Every entity is checked 30 times per second.
+
+| Zones × entities | QuickZone | ZoneService | SimpleZone | ZonePlus |
+| --- | --- | --- | --- | --- |
+| 1,000 × 500 | **0.24** | 0.31 | 1.11 | 17.7 |
+| 10,000 × 100 | **0.13** | 0.31 | 17.0 | 55.8 |
+| 10,000 × 2,000 | **1.89** | 2.53 | 16.3 | — |
+| 10,000 × 10,000 | **6.22** | 12.6 | 36.8 | — |
+| 1,000,000 × 500 | **1.08** | 23.2 | — | — |
+
+ZonePlus took 110 seconds to set up 10,000 zones and used 1.2 GB of memory with 100 entities, so the larger scenes weren't run for it. A QuickZone zone takes 400 to 600 bytes, and a million of them are set up in under 3 seconds.
+
+With 10,000 zones and 10,000 entities, in different situations:
+
+| Scene | QuickZone | ZoneService |
+| --- | --- | --- |
+| Entities walk | **3.55** | 9.10 |
+| Entities stand still | **1.00** | 8.80 |
+| Rotated zones | **7.83** | 16.2 |
+| Ball zones | **4.65** | 8.51 |
+| Zones and entities move | **10.5** | 18.7 |
+| Hitboxes spawn every frame | **4.86** | 12.4 |
+| Every entity teleports every frame | 13.5 | **11.7** |
+
+Measured in Roblox Studio with QuickZone 1.6.0, ZoneService 0.5.0, SimpleZone and ZonePlus 3.2.0: the median of 3 to 5 runs, timing only each library's update, with sampled answers checked against brute force.
 
 ## Contributing
 
