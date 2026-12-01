@@ -5,7 +5,7 @@
 local Geometry = require(script.Parent.Geometry)
 local Types = require(script.Parent.Parent.Types)
 
-local HUGE_VECTOR = Vector3.one * math.huge
+local HUGE_VECTOR: Vector3 = (vector.one :: any) * math.huge
 local NEGATIVE_HUGE_VECTOR = -HUGE_VECTOR
 
 local getMortonScale = Geometry.getMortonScale
@@ -37,15 +37,6 @@ local REFIT_BACKOFF = 8
 local SHRINK_MIN_NODES = 64
 local SHRINK_FACTOR = 4
 local GROWTH_SHARE = 8
-
--- Type the vector library with Vector3 for luau-lsp; inlined, so each call stays a fast built-in
-local function minOf(a: Vector3, b: Vector3): Vector3
-	return vector.min(a :: any, b :: any) :: any
-end
-
-local function maxOf(a: Vector3, b: Vector3): Vector3
-	return vector.max(a :: any, b :: any) :: any
-end
 
 local LinearBVH = {}
 
@@ -243,7 +234,8 @@ local function buildFlatTree(beginIndex: number, endIndex: number, offset: numbe
 		local rightOffset, lMin, lMax = buildFlatTree(beginIndex, mid - 1, offset + NODE_SIZE)
 		local nextOffset, rMin, rMax = buildFlatTree(mid, endIndex, rightOffset)
 
-		local min, max = minOf(lMin, rMin), maxOf(lMax, rMax)
+		local min: Vector3, max: Vector3 =
+			vector.min(lMin :: any, rMin :: any) :: any, vector.max(lMax :: any, rMax :: any) :: any
 		writeNode(buildBuffer, offset, min, max, nextOffset, 0)
 
 		local extent = max - min
@@ -281,8 +273,8 @@ function LinearBVH.build(
 		local position = positions[id]
 		local isFinite = position - position == Vector3.zero
 		if isFinite then
-			min = minOf(min, position)
-			max = maxOf(max, position)
+			min = vector.min(min :: any, position :: any) :: any
+			max = vector.max(max :: any, position :: any) :: any
 		end
 
 		count += 1
@@ -301,7 +293,7 @@ function LinearBVH.build(
 		min, max = Vector3.zero, Vector3.zero
 	end
 
-	local padding = maxOf(Vector3.one, (max - min) * 0.01)
+	local padding: Vector3 = vector.max(vector.one :: any, ((max - min) * 0.01) :: any) :: any
 	local sceneMin, sceneMax = min - padding, max + padding
 	local scaleX, scaleY, scaleZ = getMortonScale(sceneMin, sceneMax)
 
