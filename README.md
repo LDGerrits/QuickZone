@@ -8,7 +8,7 @@
 	<strong>A high-performance, physics-free spatial query library for Roblox.</strong>
 </p>
 <p align="center">
-	Track players, parts and anything with a position across a million zones, and stay at 60 FPS.
+	Track anything with a position, across millions of zones, at 60 FPS.
 </p>
 <p align="center">
 	<a href="https://github.com/LDGerrits/QuickZone/releases"><img alt="Release" src="https://img.shields.io/github/v/release/LDGerrits/QuickZone?style=flat-square&label=release" /></a>
