@@ -730,7 +730,6 @@ return function(Tiniest: Tiniest)
 					Expect(pcall(observer.unsubscribe, observer, group)).is_true()
 					Expect(#fromCallback).is(2)
 					Expect(table.find(fromCallback, false)).is(nil)
-					-- Subscribing a destroyed group does nothing either, and says so
 					local warnings = Util.captureWarnings(function()
 						observer:subscribe(group)
 					end)
@@ -1854,7 +1853,6 @@ return function(Tiniest: Tiniest)
 						Expect(group:getEntities()[1]).is(player)
 						Expect(observer:getZoneOfPlayer(player)).is(zone)
 
-						-- Still subscribed, so the group follows the player's next character
 						player:LoadCharacterAsync()
 						local newHrp = waitForCharacter():FindFirstChild('HumanoidRootPart') :: BasePart
 						task.wait()

@@ -18,8 +18,7 @@ local function removeMember(groupId: number, entity: Types.Entity)
 	local reference = References.entityToReference[entity]
 	if isPlayer(reference) then
 		PlayerTracker.unsubscribe(reference, groupId)
-		-- An exit callback may have added the player back
-		if PlayerTracker.isSubscribed(reference, groupId) then
+		if References.entityOf(reference) == entity then
 			return
 		end
 	end

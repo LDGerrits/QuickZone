@@ -530,8 +530,6 @@ local function leafRadius(
 	return 0
 end
 
--- The half-width of a cube around point inside which every zone in the trees gives the same answer as at point, up to
--- maxRadius; 0 if there is none or a zone changed since the trees were built.
 function ZoneShapes.clearRadius(point: Vector3, maxRadius: number, useStatic: boolean, useDynamic: boolean): number
 	if hasStale then
 		return 0
