@@ -47,6 +47,37 @@ return function(Tiniest: Tiniest)
 	local player = Players:GetPlayers()[1] or Players.PlayerAdded:Wait()
 
 	Describe('Callbacks that change what fired them', function()
+		Test('A disconnect called twice leaves other connections of the same function in place.', function()
+			withCleanup(function(track)
+				local position = Vector3.new(-47600, 0, 41200)
+				local entity = { Position = position }
+				local group = track(Group.new({ entities = { entity }, autoClean = false }))
+				local zone = track(Zone.new(cube(position)))
+				local observer = Observer.new({ zones = { zone }, groups = { group }, safety = false })
+				local enters, destroys = 0, 0
+				local function onEnter()
+					enters += 1
+				end
+				local function onDestroy()
+					destroys += 1
+				end
+				local disconnectEnter = observer:onEnter(onEnter)
+				observer:onEnter(onEnter)
+				disconnectEnter()
+				disconnectEnter()
+				local disconnectDestroy = observer:onDestroy(onDestroy)
+				observer:onDestroy(onDestroy)
+				disconnectDestroy()
+				disconnectDestroy()
+
+				QuickZone:update(1)
+				observer:destroy()
+
+				Expect(enters).is(1)
+				Expect(destroys).is(1)
+			end)
+		end)
+
 		Test(
 			'An observer destroyed by an exit callback still tells every other exit callback, and its group cleanups run.',
 			function()
@@ -1772,6 +1803,45 @@ return function(Tiniest: Tiniest)
 				Expect(first:contains(player)).is_true()
 			end)
 		end)
+
+		Test(
+			'An exit callback adding the player back to a group that drops its part keeps the player in it.',
+			function()
+				for _, how in { 'clear', 'remove part' } do
+					withCleanup(function(track)
+						local character = waitForCharacter()
+						local hrp = character:FindFirstChild('HumanoidRootPart') :: BasePart
+						local group = track(Group.new({ entities = { player }, autoClean = false }))
+						local zone = track(Zone.new(cube(hrp.Position, 50)))
+						local observer = track(Observer.new({ zones = { zone }, groups = { group }, safety = false }))
+						QuickZone:update(1)
+						local wasInside = observer:getZoneOfPlayer(player) == zone
+						local exits = 0
+						observer:onExit(function(reference)
+							if reference == player then
+								exits += 1
+								if exits == 1 then
+									group:add(player)
+								end
+							end
+						end)
+
+						if how == 'clear' then
+							group:clear()
+						else
+							group:remove(hrp)
+						end
+						QuickZone:update(1)
+
+						Expect(wasInside).is_true()
+						Expect(exits).is(1)
+						Expect(group:contains(player)).is_true()
+						Expect(group:getEntities()[1]).is(player)
+						Expect(observer:getZoneOfPlayer(player)).is(zone)
+					end)
+				end
+			end
+		)
 
 		Test('Player transitions fire only for entities whose reference is the player.', function()
 			withCleanup(function(track)
