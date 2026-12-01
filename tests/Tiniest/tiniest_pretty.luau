@@ -113,19 +113,21 @@ function tiniest_pretty.configure(options: Options)
 		return paint.dim(divider_lhs) .. ' ' .. text .. ' ' .. paint.dim(divider_rhs)
 	end
 	local function syntax(snippet: string): string
-		return snippet
-			:gsub('0?[xXbB]?%d*%.?%d*[eE]?%-?%d+', paint.number)
-			:gsub('".-"', paint.string)
-			:gsub("'.-'", paint.string)
-			:gsub('function', paint.keyword)
-			:gsub('end', paint.keyword)
-			:gsub('true', paint.keyword)
-			:gsub('false', paint.keyword)
-			:gsub('nil', paint.keyword)
-			:gsub('%-%-.-\n', paint.dim)
+		return (
+			snippet
+				:gsub('0?[xXbB]?%d*%.?%d*[eE]?%-?%d+', paint.number)
+				:gsub('".-"', paint.string)
+				:gsub("'.-'", paint.string)
+				:gsub('function', paint.keyword)
+				:gsub('end', paint.keyword)
+				:gsub('true', paint.keyword)
+				:gsub('false', paint.keyword)
+				:gsub('nil', paint.keyword)
+				:gsub('%-%-.-\n', paint.dim)
+		)
 	end
 	local function indent(passage: string, indentation: string): string
-		return passage:gsub('\n', '\n' .. indentation)
+		return (passage:gsub('\n', '\n' .. indentation))
 	end
 
 	local self = {}

@@ -94,8 +94,9 @@ local function trackPlayer(player: Player, groupIds: { [number]: true }): Tracke
 			for groupId in table.clone(state.groupIds) do
 				if state.hrp ~= hrp then
 					break
+				elseif state.groupIds[groupId] then
+					Members.add(groupId, hrp)
 				end
-				Members.add(groupId, hrp)
 			end
 		end
 	end

@@ -18,6 +18,9 @@ local function removeMember(groupId: number, entity: Types.Entity)
 	local reference = References.entityToReference[entity]
 	if isPlayer(reference) then
 		PlayerTracker.unsubscribe(reference, groupId)
+		if References.entityOf(reference) == entity then
+			return
+		end
 	end
 	Members.remove(groupId, entity)
 end
@@ -60,6 +63,7 @@ Groups.removeEntity = Members.remove
 Groups.setAutoClean = Members.setAutoClean
 
 function Groups.clear(groupId: number)
+	PlayerTracker.dropGroup(groupId)
 	local group = Registry.groups[groupId]
 	local members = group and group.members
 	if members then
@@ -70,7 +74,6 @@ function Groups.clear(groupId: number)
 			end
 		end
 	end
-	PlayerTracker.dropGroup(groupId)
 end
 
 function Groups.contains(groupId: number, reference: any): boolean

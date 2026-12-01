@@ -10,6 +10,7 @@ local Invariants = require(TestFolder.Invariants)
 local setOf = Util.setOf
 
 local QuickZone = require(ReplicatedStorage.QuickZone)
+local Types = require(ReplicatedStorage.QuickZone.Types)
 local Destroyed = require(ReplicatedStorage.QuickZone.Utils.Destroyed)
 local Callbacks = require(ReplicatedStorage.QuickZone.Core.Callbacks)
 local Entities = require(ReplicatedStorage.QuickZone.Core.Entities)
@@ -61,6 +62,10 @@ type ObserverModel = {
 	previous: { [Entity]: any },
 }
 
+type Extra = { dead: boolean, disconnect: () -> () }
+
+type ScopeExtra = { model: ObserverModel, counts: { [Entity]: number }, dead: boolean, disconnect: () -> () }
+
 type World = {
 	seed: number,
 	rng: Random,
@@ -78,8 +83,8 @@ type World = {
 	partOf: { [any]: BasePart },
 	containers: { ContainerModel },
 	containerOf: { [any]: ContainerModel },
-	extras: { { dead: boolean, disconnect: () -> () } },
-	scopeExtras: { { model: ObserverModel, counts: { [Entity]: number }, dead: boolean, disconnect: () -> () } },
+	extras: { Extra },
+	scopeExtras: { ScopeExtra },
 	tagOf: { [any]: string },
 	tagCount: number,
 	instances: { Instance },
@@ -146,21 +151,21 @@ end
 
 local function positionOf(entity: Entity): Vector3
 	if typeof(entity) == 'Instance' then
-		if entity:IsA('Model') then
-			local primary = entity.PrimaryPart
-			return if primary then primary.Position else entity:GetPivot().Position
+		if (entity :: Instance):IsA('Model') then
+			local primary = (entity :: Model).PrimaryPart
+			return if primary then primary.Position else (entity :: Model):GetPivot().Position
 		end
-		return entity.Position
+		return (entity :: BasePart).Position
 	end
 	return if entity.CFrame then entity.CFrame.Position else entity.Position
 end
 
 local function setPositionOf(entity: Entity, position: Vector3)
 	if typeof(entity) == 'Instance' then
-		if entity:IsA('Model') then
-			entity:PivotTo(CFrame.new(position))
+		if (entity :: Instance):IsA('Model') then
+			(entity :: Model):PivotTo(CFrame.new(position))
 		else
-			entity.Position = position
+			(entity :: BasePart).Position = position
 		end
 	elseif entity.CFrame then
 		entity.CFrame = CFrame.new(position)
@@ -235,11 +240,13 @@ local function forgetZone(world: World, zone: any)
 end
 
 local function partsOf(container: ContainerModel): { [BasePart]: true }
-	local parts = {}
-	local list = if container.descendants then container.folder:GetDescendants() else container.folder:GetChildren()
+	local parts: { [BasePart]: true } = {}
+	local list: { Instance } = if container.descendants
+		then container.folder:GetDescendants()
+		else container.folder:GetChildren()
 	for _, instance in list do
-		if instance:IsA('BasePart') and not container.killed[instance] then
-			parts[instance] = true
+		if instance:IsA('BasePart') and not container.killed[instance :: BasePart] then
+			parts[instance :: BasePart] = true
 		end
 	end
 	return parts
@@ -304,9 +311,9 @@ end
 
 local function refreshTagGroups(world: World)
 	for group, tag in world.tagOf do
-		local members = {}
+		local members: { [Entity]: true } = {}
 		for _, entity in world.entities do
-			if typeof(entity) == 'Instance' and world.parented[entity] and entity:HasTag(tag) then
+			if typeof(entity) == 'Instance' and world.parented[entity] and (entity :: Instance):HasTag(tag) then
 				members[entity] = true
 			end
 		end
@@ -355,7 +362,7 @@ local function connectObserver(world: World, model: ObserverModel)
 			return
 		end
 
-		local ok, err = pcall(body)
+		local ok, err = pcall(body :: () -> ...any)
 		if not ok then
 			fail(world, `{kind} callback errored: {err}`)
 			return
@@ -638,7 +645,7 @@ local OPERATIONS: { [string]: (world: World, rng: Random) -> boolean } = {
 			local tag = `QZModel{world.seed}_{world.tagCount}`
 			for _, entity in world.entities do
 				if typeof(entity) == 'Instance' and rng:NextNumber() < 0.4 then
-					entity:AddTag(tag)
+					(entity :: Instance):AddTag(tag)
 				end
 			end
 			local group = Group.fromTag(tag)
@@ -657,7 +664,7 @@ local OPERATIONS: { [string]: (world: World, rng: Random) -> boolean } = {
 			return true
 		end
 		local entities = {}
-		local members = {}
+		local members: { [Entity]: true } = {}
 		for _, entity in world.entities do
 			if rng:NextNumber() < 0.5 then
 				table.insert(entities, entity)
@@ -812,7 +819,7 @@ local OPERATIONS: { [string]: (world: World, rng: Random) -> boolean } = {
 	end,
 
 	movePart = function(world, rng)
-		local zones = {}
+		local zones: { any } = {}
 		for _, zone in world.zones do
 			if world.partOf[zone] then
 				table.insert(zones, zone)
@@ -856,7 +863,7 @@ local OPERATIONS: { [string]: (world: World, rng: Random) -> boolean } = {
 		for _ = 1, rng:NextInteger(1, 3) do
 			createContainerPart(world, rng, container)
 		end
-		local config = { autoSync = rng:NextNumber() < 0.5, isDynamic = rng:NextNumber() < 0.5 }
+		local config: Types.PartsConfig = { autoSync = rng:NextNumber() < 0.5, isDynamic = rng:NextNumber() < 0.5 }
 		container.zones = if container.descendants
 			then Zone.fromDescendants(folder, config)
 			else Zone.fromChildren(folder, config)
@@ -935,7 +942,7 @@ local OPERATIONS: { [string]: (world: World, rng: Random) -> boolean } = {
 		if not model then
 			return false
 		end
-		local attached = {}
+		local attached: { ContainerModel } = {}
 		for _, container in liveContainers(world) do
 			if model.containers[container] then
 				table.insert(attached, container)
@@ -972,7 +979,7 @@ local OPERATIONS: { [string]: (world: World, rng: Random) -> boolean } = {
 		if not container then
 			return false
 		end
-		local parts = {}
+		local parts: { BasePart } = {}
 		for _, instance in container.folder:GetDescendants() do
 			if instance:IsA('BasePart') then
 				table.insert(parts, instance)
@@ -1034,19 +1041,20 @@ local OPERATIONS: { [string]: (world: World, rng: Random) -> boolean } = {
 		if not tag or typeof(entity) ~= 'Instance' then
 			return false
 		end
-		if entity:HasTag(tag) then
+		local instance = entity :: Instance
+		if instance:HasTag(tag) then
 			record(world, `untag {describeEntity(world, entity)} from {tag}`)
-			entity:RemoveTag(tag)
+			instance:RemoveTag(tag)
 		else
 			record(world, `tag {describeEntity(world, entity)} with {tag}`)
-			entity:AddTag(tag)
+			instance:AddTag(tag)
 		end
 		refreshTagGroups(world)
 		return true
 	end,
 
 	retargetZone = function(world, rng)
-		local candidates = {}
+		local candidates: { any } = {}
 		for _, zone in world.zones do
 			if zone.reference and not world.containerOf[zone] and zone:getShape() ~= 'Mesh' then
 				table.insert(candidates, zone)
@@ -1089,7 +1097,7 @@ local OPERATIONS: { [string]: (world: World, rng: Random) -> boolean } = {
 			return false
 		end
 		record(world, `connect another observe to observer {model.index}`)
-		local extra = { model = model, counts = {}, dead = false, disconnect = function() end }
+		local extra: ScopeExtra = { model = model, counts = {}, dead = false, disconnect = function() end }
 		extra.disconnect = model.observer:observe(function(_, _, entity: any)
 			extra.counts[entity] = (extra.counts[entity] or 0) + 1
 			return function()
@@ -1101,7 +1109,7 @@ local OPERATIONS: { [string]: (world: World, rng: Random) -> boolean } = {
 	end,
 
 	disconnectScopes = function(world, rng)
-		local live = {}
+		local live: { ScopeExtra } = {}
 		for _, extra in world.scopeExtras do
 			if not extra.dead then
 				table.insert(live, extra)
@@ -1129,7 +1137,7 @@ local OPERATIONS: { [string]: (world: World, rng: Random) -> boolean } = {
 		end
 		local kind = ({ 'onEnter', 'onExit', 'onTransition' })[rng:NextInteger(1, 3)]
 		record(world, `connect another {kind} callback to observer {model.index}`)
-		local extra = { dead = false, disconnect = function() end }
+		local extra: Extra = { dead = false, disconnect = function() end }
 		extra.disconnect = model.observer[kind](model.observer, function()
 			if extra.dead then
 				fail(world, `a disconnected {kind} callback of observer {model.index} fired`)
@@ -1140,7 +1148,7 @@ local OPERATIONS: { [string]: (world: World, rng: Random) -> boolean } = {
 	end,
 
 	disconnectCallback = function(world, rng)
-		local live = {}
+		local live: { Extra } = {}
 		for _, extra in world.extras do
 			if not extra.dead then
 				table.insert(live, extra)
@@ -1665,7 +1673,7 @@ local function checkModel(world: World)
 	for _, model in live do
 		local observer = model.observer
 		local inside = {}
-		local byZone = {}
+		local byZone: { [any]: { [any]: true } } = {}
 		for _, entity in world.entities do
 			local zone = observer:getZoneOfEntity(entity)
 			if zone then
@@ -1744,8 +1752,8 @@ local function moveEntities(world: World)
 end
 
 local function snapshotState(): { [string]: { [any]: true } }
-	local snapshot = {}
-	local modules = {
+	local snapshot: { [string]: { [any]: true } } = {}
+	local modules: { [string]: any } = {
 		Callbacks = Callbacks,
 		Entities = Entities,
 		GroupPresence = GroupPresence,
@@ -1767,7 +1775,7 @@ local function snapshotState(): { [string]: { [any]: true } }
 			if name == 'staticChanges' or name == 'dynamicChanges' then
 				continue
 			end
-			local keys = {}
+			local keys: { [any]: true } = {}
 			for key in value do
 				keys[key] = true
 			end
@@ -1809,7 +1817,7 @@ local function run(seed: number, steps: number): string?
 	}
 	for i = 1, ENTITY_COUNT do
 		local position = world.origin + Util.randomOffset(rng, SPREAD + 5)
-		local entity
+		local entity: Entity
 		local kind = i % 4
 		if kind == 0 then
 			entity = { Position = position }
@@ -1818,14 +1826,15 @@ local function run(seed: number, steps: number): string?
 		elseif kind == 2 then
 			entity = Util.createPart({ Position = position })
 		else
-			entity = Instance.new('Model')
+			local model = Instance.new('Model')
 			local part = Util.createPart({ Position = position })
-			part.Parent = entity
+			part.Parent = model
 			if i % 8 == 3 then
-				entity.PrimaryPart = part
+				model.PrimaryPart = part
 			end
-			entity.Parent = workspace
-			entity:PivotTo(CFrame.new(position))
+			model.Parent = workspace
+			model:PivotTo(CFrame.new(position))
+			entity = model
 		end
 		if typeof(entity) == 'Instance' then
 			table.insert(world.instances, entity)

@@ -11,6 +11,7 @@ local Util = require(TestFolder.Util)
 local QuickZone = require(ReplicatedStorage.QuickZone)
 local ZoneShapes = require(ReplicatedStorage.QuickZone.Core.ZoneShapes)
 local LinearBVH = require(ReplicatedStorage.QuickZone.Utils.LinearBVH)
+local Types = require(ReplicatedStorage.QuickZone.Types)
 local Zone = QuickZone.Zone
 local Group = QuickZone.Group
 local Observer = QuickZone.Observer
@@ -310,7 +311,7 @@ return function(Tiniest: Tiniest)
 		Test('Agrees with every zone checked on its own while zones are moved, reshaped, added and removed.', function()
 			local rng = Random.new(20260930)
 			local origin = Vector3.new(-7000, 0, 3000)
-			local zones = {}
+			local zones: { Types.Zone } = {}
 			local observer = Observer.new()
 
 			local function addZone(isDynamic: boolean)
@@ -367,16 +368,16 @@ return function(Tiniest: Tiniest)
 			end
 			checkPoints()
 
-			for i = 1, 40 do
+			for _ = 1, 40 do
 				local zone = zones[rng:NextInteger(1, #zones)]
 				local shape = Util.SHAPES[rng:NextInteger(1, #Util.SHAPES)]
-				zone:setShape(shape)
+				zone:setShape(shape :: Types.ShapeType)
 				zone:setSize(Util.randomSize(rng, shape))
 			end
 			checkPoints()
 
 			for _ = 1, 30 do
-				table.remove(zones, rng:NextInteger(1, #zones)):destroy()
+				(table.remove(zones, rng:NextInteger(1, #zones)) :: Types.Zone):destroy()
 			end
 			for i = 1, 30 do
 				addZone(i % 2 == 0)
@@ -398,7 +399,7 @@ return function(Tiniest: Tiniest)
 		Test('Finds zones created after others were destroyed, and never the destroyed ones.', function()
 			local rng = Random.new(1001)
 			local origin = Vector3.new(-7000, 0, -3000)
-			local zones = {}
+			local zones: { Types.Zone } = {}
 			local destroyed = {}
 			local ids = {}
 			local observer = Observer.new()
@@ -463,7 +464,7 @@ return function(Tiniest: Tiniest)
 
 			for _ = 1, 5 do
 				for _ = 1, 30 do
-					local zone = table.remove(zones, rng:NextInteger(1, #zones))
+					local zone = table.remove(zones, rng:NextInteger(1, #zones)) :: Types.Zone
 					destroyed[zone] = true
 					zone:destroy()
 				end
@@ -873,7 +874,7 @@ return function(Tiniest: Tiniest)
 			QuickZone:rebuild()
 
 			local iterator = QuickZone:iterZonesAtPoint(center)
-			local first = iterator()
+			local first = iterator() :: Types.Zone
 			local other = if first == zoneA then zoneB else zoneA
 			other:destroy()
 			QuickZone:rebuild()
@@ -907,7 +908,7 @@ return function(Tiniest: Tiniest)
 
 		Test('Shrinks once most zones are destroyed.', function()
 			local trees = { ZoneShapes.staticTree, ZoneShapes.dynamicTree }
-			local zones = {}
+			local zones: { Types.Zone } = {}
 			for i = 1, 3000 do
 				local position = Vector3.new(50000 + i * 4, 0, 0)
 				table.insert(

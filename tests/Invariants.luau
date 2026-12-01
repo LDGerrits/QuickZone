@@ -163,13 +163,14 @@ function Invariants.check(): string?
 			if not data or data.groups[groupId] ~= true then
 				problem(`group {groupId} lists {entity}, which is not in it`)
 			end
-			local watched = group.removalWatches[entity :: any] ~= nil
+			local watch: RBXScriptConnection? = group.removalWatches[entity :: any]
+			local watched = watch ~= nil
 			if watched ~= (group.autoClean and typeof(entity) == 'Instance') then
 				problem(`group {groupId} watches {entity} for removal {watched}`)
 			end
 		end
 		for entity in group.removalWatches do
-			if indices[entity] == nil then
+			if indices[entity :: any] == nil then
 				problem(`group {groupId} watches {entity}, which is not a member`)
 			end
 		end
@@ -223,7 +224,7 @@ function Invariants.check(): string?
 			continue
 		end
 		local needsStatic, needsDynamic = false, false
-		for observerId in routed or {} do
+		for observerId in (routed or {}) :: { [number]: true } do
 			local observer = observers[observerId]
 			needsStatic = needsStatic or observer.staticZoneCount > 0
 			needsDynamic = needsDynamic or observer.dynamicZoneCount > 0

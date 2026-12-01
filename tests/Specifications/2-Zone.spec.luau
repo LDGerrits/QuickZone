@@ -1121,10 +1121,10 @@ return function(Tiniest: Tiniest)
 			Expect(zoneA:isPointInside(Vector3.new(4.9, 4.9, 4.9))).is_true()
 			Expect(zoneA:isPointInside(Vector3.new(5.1, 0, 0))).never_is_true()
 			Expect(zoneA:isPointInside(Vector3.new(100, 0, 0))).never_is_true()
-			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.zero))).is_true()
-			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(4.9, 4.9, 4.9)))).is_true()
-			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(5.1, 0, 0)))).never_is_true()
-			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(100, 0, 0)))).never_is_true()
+			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.zero) :: Vector3)).is_true()
+			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(4.9, 4.9, 4.9)) :: Vector3)).is_true()
+			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(5.1, 0, 0)) :: Vector3)).never_is_true()
+			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(100, 0, 0)) :: Vector3)).never_is_true()
 			Expect(zoneA:isPointInside(Vector3.new(5, 0, 0))).is_true()
 			Expect(zoneA:isPointInside(Vector3.new(-5, 0, 0))).is_true()
 			Expect(zoneA:isPointInside(Vector3.new(5, 5, 5))).is_true()
@@ -1142,10 +1142,10 @@ return function(Tiniest: Tiniest)
 			Expect(zoneA:isPointInside(Vector3.new(4.9, 0, 0))).is_true()
 			Expect(zoneA:isPointInside(Vector3.new(5.1, 0, 0))).never_is_true()
 			Expect(zoneA:isPointInside(Vector3.new(4.9, 4.9, 4.9))).never_is_true()
-			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.zero))).is_true()
-			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(4.9, 0, 0)))).is_true()
-			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(5.1, 0, 0)))).never_is_true()
-			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(4.9, 4.9, 4.9)))).never_is_true()
+			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.zero) :: Vector3)).is_true()
+			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(4.9, 0, 0)) :: Vector3)).is_true()
+			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(5.1, 0, 0)) :: Vector3)).never_is_true()
+			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(4.9, 4.9, 4.9)) :: Vector3)).never_is_true()
 
 			zoneA:destroy()
 			zoneB:destroy()
@@ -1160,11 +1160,11 @@ return function(Tiniest: Tiniest)
 			Expect(zoneA:isPointInside(Vector3.new(4.9, 4.9, 0))).is_true()
 			Expect(zoneA:isPointInside(Vector3.new(0, 4.9, 4.9))).never_is_true()
 			Expect(zoneA:isPointInside(Vector3.new(0, 100, 0))).never_is_true()
-			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.zero))).is_true()
-			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(4.9, 0, 0)))).is_true()
-			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(4.9, 4.9, 0)))).is_true()
-			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(0, 4.9, 4.9)))).never_is_true()
-			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(0, 100, 0)))).never_is_true()
+			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.zero) :: Vector3)).is_true()
+			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(4.9, 0, 0)) :: Vector3)).is_true()
+			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(4.9, 4.9, 0)) :: Vector3)).is_true()
+			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(0, 4.9, 4.9)) :: Vector3)).never_is_true()
+			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(0, 100, 0)) :: Vector3)).never_is_true()
 
 			zoneA:destroy()
 			zoneB:destroy()
@@ -1178,10 +1178,10 @@ return function(Tiniest: Tiniest)
 			Expect(zoneA:isPointInside(Vector3.new(0, -4, 4))).is_true()
 			Expect(zoneA:isPointInside(Vector3.new(0, 4.9, -4.9))).never_is_true()
 			Expect(zoneA:isPointInside(Vector3.new(100, 0, 0))).never_is_true()
-			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(0, -4, 0)))).is_true()
-			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(0, -4, 4)))).is_true()
-			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(0, 4.9, -4.9)))).never_is_true()
-			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(100, 0, 0)))).never_is_true()
+			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(0, -4, 0)) :: Vector3)).is_true()
+			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(0, -4, 4)) :: Vector3)).is_true()
+			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(0, 4.9, -4.9)) :: Vector3)).never_is_true()
+			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(100, 0, 0)) :: Vector3)).never_is_true()
 
 			zoneA:destroy()
 			zoneB:destroy()
@@ -1195,10 +1195,10 @@ return function(Tiniest: Tiniest)
 			Expect(zoneA:isPointInside(Vector3.new(4, -4, -4))).is_true()
 			Expect(zoneA:isPointInside(Vector3.new(0, 4.9, 4.9))).never_is_true()
 			Expect(zoneA:isPointInside(Vector3.new(-4.9, 4.9, -4.9))).never_is_true()
-			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(0, -4, 0)))).is_true()
-			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(4, -4, -4)))).is_true()
-			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(0, 4.9, 4.9)))).never_is_true()
-			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(-4.9, 4.9, -4.9)))).never_is_true()
+			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(0, -4, 0)) :: Vector3)).is_true()
+			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(4, -4, -4)) :: Vector3)).is_true()
+			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(0, 4.9, 4.9)) :: Vector3)).never_is_true()
+			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(-4.9, 4.9, -4.9)) :: Vector3)).never_is_true()
 
 			zoneA:destroy()
 			zoneB:destroy()
@@ -1214,10 +1214,10 @@ return function(Tiniest: Tiniest)
 			Expect(zoneA:isPointInside(Vector3.new(4.9, 4.9, 4.9))).is_true()
 			Expect(zoneA:isPointInside(Vector3.new(5.1, 0, 0))).never_is_true()
 			Expect(zoneA:isPointInside(Vector3.new(100, 0, 0))).never_is_true()
-			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.zero))).is_true()
-			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(4.9, 4.9, 4.9)))).is_true()
-			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(5.1, 0, 0)))).never_is_true()
-			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(100, 0, 0)))).never_is_true()
+			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.zero) :: Vector3)).is_true()
+			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(4.9, 4.9, 4.9)) :: Vector3)).is_true()
+			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(5.1, 0, 0)) :: Vector3)).never_is_true()
+			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(100, 0, 0)) :: Vector3)).never_is_true()
 
 			zoneA:destroy()
 			zoneB:destroy()
@@ -1243,7 +1243,7 @@ return function(Tiniest: Tiniest)
 					rng:NextNumber(-0.49, 0.49),
 					rng:NextNumber(-0.49, 0.49)
 				) * part.Size
-				if not zone:isPointInside(part.CFrame:PointToWorldSpace(localPoint)) then
+				if not zone:isPointInside(part.CFrame:PointToWorldSpace(localPoint) :: Vector3) then
 					misses += 1
 				end
 			end
@@ -1264,9 +1264,9 @@ return function(Tiniest: Tiniest)
 			})
 			local zone = Zone.fromPart(part)
 
-			Expect(zone:isPointInside(part.CFrame:PointToWorldSpace(Vector3.new(10.05, 0, 0)))).never_is_true()
-			Expect(zone:isPointInside(part.CFrame:PointToWorldSpace(Vector3.new(0, -5.05, 0)))).never_is_true()
-			Expect(zone:isPointInside(part.CFrame:PointToWorldSpace(Vector3.new(0, 0, 15.05)))).never_is_true()
+			Expect(zone:isPointInside(part.CFrame:PointToWorldSpace(Vector3.new(10.05, 0, 0)) :: Vector3)).never_is_true()
+			Expect(zone:isPointInside(part.CFrame:PointToWorldSpace(Vector3.new(0, -5.05, 0)) :: Vector3)).never_is_true()
+			Expect(zone:isPointInside(part.CFrame:PointToWorldSpace(Vector3.new(0, 0, 15.05)) :: Vector3)).never_is_true()
 
 			zone:destroy()
 			part:Destroy()
@@ -1408,9 +1408,9 @@ return function(Tiniest: Tiniest)
 			part.Size = Vector3.one * 20
 			part.CFrame = CFrame.new(0, 3100, 0)
 			task.wait() -- Deferred property signals
-			local resized = ZoneShapes.shapeFilledHalfSizes[slot] ~= nil
+			local resized = (ZoneShapes.shapeFilledHalfSizes[slot] :: Vector3?) ~= nil
 			local updated = pcall(QuickZone.update, QuickZone, 1)
-			local moved = ZoneShapes.shapePositions[slot] ~= nil
+			local moved = (ZoneShapes.shapePositions[slot] :: Vector3?) ~= nil
 
 			Registry.autoSyncZones[slot] = nil
 			ZoneShapes.shapeFilledHalfSizes[slot] = nil
@@ -1448,7 +1448,8 @@ return function(Tiniest: Tiniest)
 			'Zones:getZones, Zones:getReferences, Zones:iterZones, and Zones:iterReferences each yield every entry once.',
 			function()
 				local zoneCount = 0
-				local seenZones, seenReferences = {}, {}
+				local seenZones: { [Types.Zone]: number }, seenReferences: { [Attachment | BasePart | Bone]: number } =
+					{}, {}
 				local parts = CreateParts(3)
 				local zones = Zone.fromParts(parts)
 

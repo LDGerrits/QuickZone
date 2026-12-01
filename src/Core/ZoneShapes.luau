@@ -89,7 +89,7 @@ local MIN_REBUILD_LIMIT = 32
 local RELEASE_SCRATCH_FROM = 65536
 
 local function isAxis(direction: Vector3): boolean
-	local magnitude = vector.abs(direction)
+	local magnitude: Vector3 = vector.abs(direction :: any) :: any
 	return magnitude == Vector3.xAxis or magnitude == Vector3.yAxis or magnitude == Vector3.zAxis
 end
 
@@ -151,7 +151,7 @@ local function removeStatic(slot: number): boolean
 end
 
 local function extentsOf(halfSize: Vector3, shapeType: number): Vector3
-	local extents = vector.max(halfSize, Vector3.zero)
+	local extents: Vector3 = vector.max(halfSize :: any, Vector3.zero :: any) :: any
 	if shapeType == BALL_SHAPE_VALUE then
 		local radius = math.min(extents.X, extents.Y, extents.Z)
 		return Vector3.new(radius, radius, radius)
@@ -471,37 +471,40 @@ local function leafRadius(
 	local shapeType = shapeTypes[slot]
 	if shapeType == BALL_SHAPE_VALUE then
 		local offset = point - shapePositions[slot]
-		return math.abs(shapeFilledHalfSizes[slot].X - math.sqrt(vector.dot(offset, offset))) * INV_SQRT3
+		return math.abs(shapeFilledHalfSizes[slot].X - math.sqrt(vector.dot(offset :: any, offset :: any))) * INV_SQRT3
 	elseif shapeType == BLOCK_SHAPE_VALUE then
 		local right, up, back = shapeRights[slot], shapeUps[slot], shapeBacks[slot]
 		local rightUp, upBack, backRight =
-			math.abs(vector.dot(right, up)), math.abs(vector.dot(up, back)), math.abs(vector.dot(back, right))
+			math.abs(vector.dot(right :: any, up :: any)),
+			math.abs(vector.dot(up :: any, back :: any)),
+			math.abs(vector.dot(back :: any, right :: any))
 		local stretch = math.sqrt(
 			math.max(
-				vector.dot(right, right) + rightUp + backRight,
-				vector.dot(up, up) + rightUp + upBack,
-				vector.dot(back, back) + upBack + backRight
+				vector.dot(right :: any, right :: any) + rightUp + backRight,
+				vector.dot(up :: any, up :: any) + rightUp + upBack,
+				vector.dot(back :: any, back :: any) + upBack + backRight
 			)
 		)
 		local offset = point - shapePositions[slot]
 		local half = shapeFilledHalfSizes[slot]
-		local localPoint =
-			vector.abs(Vector3.new(vector.dot(offset, right), vector.dot(offset, up), vector.dot(offset, back)))
-		if vector.min(localPoint, half) == localPoint then
+		local localPoint: Vector3 = vector.abs(
+			Vector3.new(
+				vector.dot(offset :: any, right :: any),
+				vector.dot(offset :: any, up :: any),
+				vector.dot(offset :: any, back :: any)
+			) :: any
+		) :: any
+		if vector.min(localPoint :: any, half :: any) :: any == localPoint then
 			local inside = half - localPoint
 			return math.min(inside.X, inside.Y, inside.Z) * INV_SQRT3 / stretch
 		end
-		local outside = vector.max(localPoint - half, Vector3.zero)
-		return math.sqrt(vector.dot(outside, outside)) * INV_SQRT3 / stretch
+		local outside: Vector3 = vector.max((localPoint - half) :: any, Vector3.zero :: any) :: any
+		return math.sqrt(vector.dot(outside :: any, outside :: any)) * INV_SQRT3 / stretch
 	end
 
 	return 0
 end
 
---[=[
-	The half-width of a cube around point inside which every zone in the trees gives the same answer as at point, up to
-	maxRadius; 0 if there is none or a zone changed since the trees were built.
-]=]
 function ZoneShapes.clearRadius(point: Vector3, maxRadius: number, useStatic: boolean, useDynamic: boolean): number
 	if hasStale then
 		return 0
@@ -525,7 +528,8 @@ end
 function ZoneShapes.holdsPoint(slot: number, point: Vector3): boolean
 	if treeExact[slot] then
 		local min, max = boundsOf(slot)
-		return vector.max(min, point) == point and vector.min(max, point) == point
+		return vector.max(min :: any, point :: any) :: any == point
+			and vector.min(max :: any, point :: any) :: any == point
 	end
 	return ZoneShapes.containsPoint(slot, point)
 end

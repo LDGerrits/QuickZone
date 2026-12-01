@@ -59,7 +59,7 @@ export type Options = {
 export type RunOptions = {}
 
 local function catch_errors(func: any, ...)
-	local outer_trace
+	local outer_trace: string
 	local function handler(message)
 		local report: ErrorReport
 		if typeof(message) == 'table' and message.type == 'tiniest.ErrorReport' then
@@ -98,7 +98,7 @@ function tiniest.configure(options: Options)
 			return current_context
 		end
 
-		function with_root_context(root_context: Context, inner: (Context) -> ()): ()
+		function with_root_context(root_context: Context, inner: () -> ()): ()
 			assert(current_context == nil, "This function can't be called from inside of a test suite")
 			current_context = root_context
 			local ok, err = catch_errors(inner :: any, root_context)
@@ -112,7 +112,7 @@ function tiniest.configure(options: Options)
 			end
 		end
 
-		function with_inner_context(make_context: (Context) -> Context, inner: (Context) -> ()): ()
+		function with_inner_context(make_context: (Context) -> Context, inner: () -> ()): ()
 			local outer_context = get_context()
 			local inner_context = make_context(outer_context)
 			current_context = inner_context
@@ -168,7 +168,7 @@ function tiniest.configure(options: Options)
 			type = 'run',
 		}
 
-		local individual = {}
+		local individual: { [Test]: TestRunResult } = {}
 		for _, test in tests do
 			plugins.notify('before_test', test, run_options)
 			local _, test_run_result = xpcall(function()
@@ -210,7 +210,7 @@ function tiniest.configure(options: Options)
 		}
 
 		for _, result in individual do
-			status_tally[result.status] += 1
+			(status_tally :: { [string]: number })[result.status] += 1
 		end
 
 		local result: RunResult = {

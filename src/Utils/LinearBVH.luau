@@ -5,7 +5,7 @@
 local Geometry = require(script.Parent.Geometry)
 local Types = require(script.Parent.Parent.Types)
 
-local HUGE_VECTOR = vector.one * math.huge
+local HUGE_VECTOR: Vector3 = (vector.one :: any) * math.huge
 local NEGATIVE_HUGE_VECTOR = -HUGE_VECTOR
 
 local getMortonScale = Geometry.getMortonScale
@@ -230,7 +230,8 @@ local function buildFlatTree(beginIndex: number, endIndex: number, offset: numbe
 		local rightOffset, lMin, lMax = buildFlatTree(beginIndex, mid - 1, offset + NODE_SIZE)
 		local nextOffset, rMin, rMax = buildFlatTree(mid, endIndex, rightOffset)
 
-		local min, max = vector.min(lMin, rMin), vector.max(lMax, rMax)
+		local min: Vector3, max: Vector3 =
+			vector.min(lMin :: any, rMin :: any) :: any, vector.max(lMax :: any, rMax :: any) :: any
 		writeNode(buildBuffer, offset, min, max, nextOffset, 0)
 
 		local extent = max - min
@@ -268,8 +269,8 @@ function LinearBVH.build(
 		local position = positions[id]
 		local isFinite = position - position == Vector3.zero
 		if isFinite then
-			min = vector.min(min, position)
-			max = vector.max(max, position)
+			min = vector.min(min :: any, position :: any) :: any
+			max = vector.max(max :: any, position :: any) :: any
 		end
 
 		count += 1
@@ -288,7 +289,7 @@ function LinearBVH.build(
 		min, max = Vector3.zero, Vector3.zero
 	end
 
-	local padding = vector.max(vector.one, (max - min) * 0.01)
+	local padding: Vector3 = vector.max(vector.one :: any, ((max - min) * 0.01) :: any) :: any
 	local sceneMin, sceneMax = min - padding, max + padding
 	local scaleX, scaleY, scaleZ = getMortonScale(sceneMin, sceneMax)
 
@@ -471,11 +472,6 @@ export type LeafRadius = (
 	maxZ: number
 ) -> number
 
---[=[
-	The largest r, up to maxRadius, such that no leaf can change between point and any position closer than r on every
-	axis. A leaf whose box doesn't hold the point limits r to its distance from the point. A leaf whose box holds it
-	asks leafRadius, which returns how far the point can move before it might cross that leaf's shape (0 if unknown).
-]=]
 function LinearBVH.clearRadius(tree: Types.Tree, point: Vector3, maxRadius: number, leafRadius: LeafRadius): number
 	local buf = tree.buffer
 	local endOffset = tree.count * NODE_SIZE

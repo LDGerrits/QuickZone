@@ -9,7 +9,7 @@ local WEDGE_SHAPE_VALUE = Enum.PartType.Wedge.Value
 local CORNER_WEDGE_SHAPE_VALUE = Enum.PartType.CornerWedge.Value
 local MESH_SHAPE_VALUE = -1 -- Meshes have no Enum.PartType equivalent
 local MESH_TOLERANCE_SQ = 1e-2 * 1e-2 -- 0.01 studs to account for float error up to 50k studs
-local HUGE_VECTOR = vector.one * math.huge
+local HUGE_VECTOR: Vector3 = (vector.one :: any) * math.huge
 local NEGATIVE_HUGE_VECTOR = -HUGE_VECTOR
 
 local MORTON_STEPS = { { 16, 0xFF0000FF }, { 8, 0xF00F00F }, { 4, 0x30C30C3 }, { 2, 0x9249249 } }
@@ -47,15 +47,19 @@ function Geometry.getBounds(
 	backAxis: Vector3,
 	halfSize: Vector3
 ): (Vector3, Vector3)
-	local right = vector.cross(upAxis, backAxis)
-	local up = vector.cross(backAxis, rightAxis)
-	local back = vector.cross(rightAxis, upAxis)
-	local det = math.abs(vector.dot(rightAxis, right))
+	local right: Vector3 = vector.cross(upAxis :: any, backAxis :: any) :: any
+	local up: Vector3 = vector.cross(backAxis :: any, rightAxis :: any) :: any
+	local back: Vector3 = vector.cross(rightAxis :: any, upAxis :: any) :: any
+	local det = math.abs(vector.dot(rightAxis :: any, right :: any))
 	if det == 0 then
 		return NEGATIVE_HUGE_VECTOR, HUGE_VECTOR
 	end
 
-	local extent = (vector.abs(right) * halfSize.X + vector.abs(up) * halfSize.Y + vector.abs(back) * halfSize.Z) / det
+	local extent: Vector3 = (
+		vector.abs(right :: any) :: any * halfSize.X
+		+ vector.abs(up :: any) :: any * halfSize.Y
+		+ vector.abs(back :: any) :: any * halfSize.Z
+	) / det
 	-- An infinite size, as for a kill plane, multiplies a zero component into NaN
 	if extent ~= extent then
 		extent = Vector3.new(
@@ -89,7 +93,11 @@ end
 
 local function toObjectSpace(point: Vector3, position: Vector3, right: Vector3, up: Vector3, back: Vector3): Vector3
 	local offset = point - position
-	return Vector3.new(vector.dot(offset, right), vector.dot(offset, up), vector.dot(offset, back))
+	return Vector3.new(
+		vector.dot(offset :: any, right :: any),
+		vector.dot(offset :: any, up :: any),
+		vector.dot(offset :: any, back :: any)
+	)
 end
 
 function Geometry.isPointInShape(
@@ -103,8 +111,8 @@ function Geometry.isPointInShape(
 	part: BasePart?
 ): boolean
 	if shapeType == BLOCK_SHAPE_VALUE then
-		local localPoint = vector.abs(toObjectSpace(point, position, right, up, back))
-		return vector.min(localPoint, halfSize) == localPoint
+		local localPoint: Vector3 = vector.abs(toObjectSpace(point, position, right, up, back) :: any) :: any
+		return vector.min(localPoint :: any, halfSize :: any) :: any == localPoint
 	elseif shapeType == CYLINDER_SHAPE_VALUE then
 		-- Axis along X; no multiply by the length, which is NaN when infinite
 		local localPoint = toObjectSpace(point, position, right, up, back)
@@ -113,11 +121,11 @@ function Geometry.isPointInShape(
 			and localPoint.Y * localPoint.Y + localPoint.Z * localPoint.Z <= radius * radius
 	elseif shapeType == BALL_SHAPE_VALUE then
 		local radiusSq = halfSize.X * halfSize.X
-		return vector.dot(position - point, position - point) <= radiusSq
+		return vector.dot((position - point) :: any, (position - point) :: any) <= radiusSq
 	elseif shapeType == WEDGE_SHAPE_VALUE then
 		local localPoint = toObjectSpace(point, position, right, up, back)
-		local absolutePoint = vector.abs(localPoint)
-		if vector.min(absolutePoint, halfSize) == absolutePoint then
+		local absolutePoint: Vector3 = vector.abs(localPoint :: any) :: any
+		if vector.min(absolutePoint :: any, halfSize :: any) :: any == absolutePoint then
 			local size = halfSize * 2
 			return (localPoint.Y / size.Y - localPoint.Z / size.Z) <= 0
 		end
@@ -125,16 +133,16 @@ function Geometry.isPointInShape(
 	elseif shapeType == CORNER_WEDGE_SHAPE_VALUE then
 		local size = halfSize * 2
 		local localPoint = toObjectSpace(point, position, right, up, back)
-		local plane1_normal = vector.normalize(Vector3.new(0, size.Z, size.Y))
-		if vector.dot(localPoint, plane1_normal) > 0 then
+		local plane1_normal: Vector3 = vector.normalize(Vector3.new(0, size.Z, size.Y) :: any) :: any
+		if vector.dot(localPoint :: any, plane1_normal :: any) > 0 then
 			return false
 		end
-		local plane2_normal = vector.normalize(Vector3.new(-size.Y, size.X, 0))
-		if vector.dot(localPoint, plane2_normal) > 0 then
+		local plane2_normal: Vector3 = vector.normalize(Vector3.new(-size.Y, size.X, 0) :: any) :: any
+		if vector.dot(localPoint :: any, plane2_normal :: any) > 0 then
 			return false
 		end
-		local absolute_point = vector.abs(localPoint)
-		return vector.min(absolute_point, halfSize) == absolute_point
+		local absolute_point: Vector3 = vector.abs(localPoint :: any) :: any
+		return vector.min(absolute_point :: any, halfSize :: any) :: any == absolute_point
 	elseif shapeType == MESH_SHAPE_VALUE then
 		if not part then
 			return false
@@ -143,7 +151,7 @@ function Geometry.isPointInShape(
 		local partCFrame = part.CFrame
 		local query = partCFrame:PointToWorldSpace(toObjectSpace(point, position, right, up, back) * scale)
 		local offset = partCFrame:VectorToObjectSpace(part:GetClosestPointOnSurface(query) - query) / scale
-		return vector.dot(offset, offset) <= MESH_TOLERANCE_SQ
+		return vector.dot(offset :: any, offset :: any) <= MESH_TOLERANCE_SQ
 	end
 
 	return false
