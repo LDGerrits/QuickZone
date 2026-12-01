@@ -18,15 +18,14 @@ export type ShapeType = 'Block' | 'Ball' | 'Cylinder' | 'Wedge' | 'CornerWedge' 
 	.CFrame CFrame?
 	.Transform: CFrame?
 	.GetPivot ((any) -> CFrame)?
-	A custom table that mimics the spatial properties of a Roblox Instance.
+	A custom table that mimics the spatial properties of a Roblox Instance. It needs one of these fields.
 ]=]
-export type EntityTable = {
-	Position: Vector3?,
-	WorldPosition: Vector3?,
-	CFrame: CFrame?,
-	Transform: CFrame?,
-	GetPivot: ((self: any) -> CFrame)?,
-}
+export type EntityTable =
+	{ Position: Vector3 }
+	| { WorldPosition: Vector3 }
+	| { CFrame: CFrame }
+	| { Transform: CFrame }
+	| { GetPivot: (self: any) -> CFrame }
 
 --[=[
 	@type Entity Player | BasePart | Model | Camera | Attachment | Bone | EntityTable
@@ -276,10 +275,10 @@ export type Observer<T = any> = {
 	iterEntitiesInZone: (self: Observer<T>, zone: Zone | Zones) -> () -> T?,
 	iterPlayersInZone: (self: Observer<T>, zone: Zone | Zones) -> () -> Player?,
 
-	observe: (self: Observer<T>, callback: (T, Zone, Entity) -> (() -> ())?) -> () -> (),
-	observePlayer: (self: Observer<T>, callback: (Player, Zone, Entity) -> (() -> ())?) -> () -> (),
-	observeLocalPlayer: (self: Observer<T>, callback: (Zone, Entity) -> (() -> ())?) -> () -> (),
-	observeGroup: (self: Observer<T>, callback: (Group<T>, Zone, Entity) -> (() -> ())?) -> () -> (),
+	observe: (self: Observer<T>, callback: (T, Zone, Entity) -> ...(() -> ())?) -> () -> (),
+	observePlayer: (self: Observer<T>, callback: (Player, Zone, Entity) -> ...(() -> ())?) -> () -> (),
+	observeLocalPlayer: (self: Observer<T>, callback: (Zone, Entity) -> ...(() -> ())?) -> () -> (),
+	observeGroup: (self: Observer<T>, callback: (Group<T>, Zone, Entity) -> ...(() -> ())?) -> () -> (),
 	onEnter: (self: Observer<T>, callback: (T, Zone, Entity) -> ()) -> () -> (),
 	onExit: (self: Observer<T>, callback: (T, Zone, Entity) -> ()) -> () -> (),
 	onPlayerEnter: (self: Observer<T>, callback: (Player, Zone, Entity) -> ()) -> () -> (),

@@ -24,7 +24,7 @@ local PART_DEFAULTS: { [string]: any } = {
 
 local Util = {}
 
-function Util.create<C>(tree: InstanceTree): C
+function Util.create(tree: InstanceTree): any
 	local object: any = Instance.new(tree.className)
 
 	if object:IsA('BasePart') then
@@ -62,7 +62,7 @@ function Util.captureWarnings(callback: () -> ()): { string }
 		table.insert(captured, string.format(message, ...))
 	end
 
-	local ok, err = pcall(callback)
+	local ok, err = pcall(callback :: () -> ...any)
 	Log.warn = original
 
 	if not ok then
@@ -83,7 +83,7 @@ function Util.captureErrors(callback: () -> ()): { string }
 		end
 	end)
 
-	local ok, err = pcall(callback)
+	local ok, err = pcall(callback :: () -> ...any)
 	task.wait()
 	connection:Disconnect()
 
@@ -95,8 +95,8 @@ function Util.captureErrors(callback: () -> ()): { string }
 end
 
 function Util.createParts(count: number, properties: { [string]: any }?): { BasePart }
-	local parts: { BasePart } = table.create(count)
-	for i = 1, count do
+	local parts: { BasePart } = table.create(count) :: { BasePart }
+	for _ = 1, count do
 		table.insert(parts, Util.createPart(properties))
 	end
 	return parts
@@ -106,7 +106,7 @@ Util.SHAPES = { 'Block', 'Ball', 'Cylinder', 'Wedge', 'CornerWedge' }
 local SHAPES = Util.SHAPES
 
 function Util.setOf(list: { any }): { [any]: true }
-	local set = {}
+	local set: { [any]: true } = {}
 	for _, value in list do
 		set[value] = true
 	end
@@ -123,7 +123,7 @@ function Util.withCleanup(fn: (track: (any) -> any) -> ())
 	end
 
 	QuickZone:setFrameBudget(1000)
-	local ok, err = pcall(fn, track)
+	local ok, err = pcall(fn :: (track: (any) -> any) -> ...any, track)
 	QuickZone:setFrameBudget(1)
 	for i = #tracked, 1, -1 do
 		local object = tracked[i]

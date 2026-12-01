@@ -204,7 +204,7 @@ return function(Tiniest: Tiniest)
 
 		Test('Inner zones added trigger onEnter for entities inside them.', function()
 			local fires = 0
-			local seenZone
+			local seenZone: QuickZone.Zone?
 			local tag = 'QZ_FROM_TAG'
 			local part = CreatePart()
 			local entity = CreatePart({ CFrame = CFrame.new(500, 0, 0) })
@@ -227,7 +227,7 @@ return function(Tiniest: Tiniest)
 
 			Expect(fires).is(1)
 			Expect(seenZone).exists()
-			Expect(zones:contains(seenZone)).is_true()
+			Expect(zones:contains(seenZone :: QuickZone.Zone)).is_true()
 
 			observer:destroy()
 			group:destroy()
@@ -655,7 +655,7 @@ return function(Tiniest: Tiniest)
 				Expect(exited[index][leaves]).is(nil)
 				Expect(exited[index][elsewhere]).is(nil)
 			end
-			Expect(next(exited[3])).is(nil)
+			Expect((next(exited[3]))).is(nil)
 			Expect(observers[1]:getZoneOfEntity(leaves)).is(other)
 			Expect(observers[1]:getZoneOfEntity(elsewhere)).is(other)
 			Expect(observers[2]:getZoneOfEntity(stays)).is(nil)
@@ -1268,9 +1268,11 @@ return function(Tiniest: Tiniest)
 		Test('A rate of 0 or below is refused, and the rate stays.', function()
 			local observer = Observer.new({ zones = {}, groups = {}, updateRate = 20 })
 
-			Expect(pcall(observer.setUpdateRate, observer, 0)).is(false)
-			Expect(pcall(observer.setUpdateRate, observer, -5)).is(false)
-			Expect(pcall(Observer.new, { zones = {}, groups = {}, updateRate = 0 })).is(false)
+			Expect((pcall(observer.setUpdateRate, observer, 0))).is(false)
+			Expect((pcall(observer.setUpdateRate, observer, -5))).is(false)
+			Expect((pcall(function()
+				return Observer.new({ zones = {}, groups = {}, updateRate = 0 })
+			end))).is(false)
 			Expect(observer:getUpdateRate()).is(20)
 
 			observer:destroy()
@@ -1585,7 +1587,7 @@ return function(Tiniest: Tiniest)
 			function()
 				local rng = Random.new(930)
 				local origin = Vector3.new(6000, 0, -4000)
-				local zones = {}
+				local zones: { QuickZone.Zone } = {}
 				for i = 1, 160 do
 					table.insert(zones, Zone.new(Util.randomZoneConfig(rng, origin, 50, i % 2 == 0)))
 				end
@@ -1596,7 +1598,12 @@ return function(Tiniest: Tiniest)
 				end
 
 				local group = Group.new({ entities = entities, autoClean = false })
-				local observer = Observer.new({ zones = zones, groups = { group }, precision = 0, safety = false })
+				local observer = Observer.new({
+					zones = zones :: { QuickZone.Zone | QuickZone.Zones },
+					groups = { group },
+					precision = 0,
+					safety = false,
+				})
 				local previousZones = {}
 
 				-- Every entity is evaluated in one tick
@@ -1616,7 +1623,7 @@ return function(Tiniest: Tiniest)
 						if zone then
 							Expect(containing[zone]).is(true)
 						else
-							Expect(next(containing)).is(nil)
+							Expect((next(containing))).is(nil)
 						end
 
 						local previous = previousZones[i]
@@ -1699,11 +1706,11 @@ return function(Tiniest: Tiniest)
 				end
 
 				local function randomZones(count: number): { any }
-					local list = {}
+					local list: { QuickZone.Zone } = {}
 					for zone in allZones do
 						table.insert(list, zone)
 					end
-					table.sort(list, function(a, b)
+					table.sort(list, function(a: QuickZone.Zone, b: QuickZone.Zone)
 						return a:getId() < b:getId()
 					end)
 					local picked = {}
@@ -1736,7 +1743,7 @@ return function(Tiniest: Tiniest)
 							if zone then
 								Expect(containing[zone]).is(true)
 							else
-								Expect(next(containing)).is(nil)
+								Expect((next(containing))).is(nil)
 							end
 
 							local previous = previousZones[index][i]
@@ -2082,7 +2089,7 @@ return function(Tiniest: Tiniest)
 	Describe('Observer:iterZones', function()
 		Test('Every attached zone is yielded once.', function()
 			local count = 0
-			local seen = {}
+			local seen: { [any]: number } = {}
 			local zoneA = Zone.new({ cframe = CFrame.identity, size = Vector3.one * 10 })
 			local zoneB = Zone.new({ cframe = CFrame.new(20, 0, 0), size = Vector3.one * 10 })
 			local observer = Observer.new({ zones = { zoneA, zoneB } })
@@ -2105,7 +2112,7 @@ return function(Tiniest: Tiniest)
 	Describe('Observer:iterGroups', function()
 		Test('Every subscribed group is yielded once.', function()
 			local count = 0
-			local seen = {}
+			local seen: { [any]: number } = {}
 			local zone = Zone.new({ cframe = CFrame.identity, size = Vector3.one * 10 })
 			local groupA = Group.new()
 			local groupB = Group.new()
@@ -2188,7 +2195,7 @@ return function(Tiniest: Tiniest)
 			'Only entities attributed to the given zone are yielded, with entities from other zones absent.',
 			function()
 				local count = 0
-				local seen = {}
+				local seen: { [any]: number } = {}
 				local partA = CreatePart({ CFrame = CFrame.new(0, 0, 0) })
 				local partB = CreatePart({ CFrame = CFrame.new(20, 0, 0) })
 				local zoneA = Zone.new({ cframe = CFrame.identity, size = Vector3.one * 10 })
@@ -2430,7 +2437,7 @@ return function(Tiniest: Tiniest)
 		end)
 
 		Test("An observer changed by another observer's callback is not entered in the same tick.", function()
-			local changes: { [string]: (any, any, any) -> () } = {
+			local changes: { [string]: (any, any, any, any) -> () } = {
 				disable = function(observer)
 					observer:setEnabled(false)
 				end,
@@ -2595,16 +2602,17 @@ return function(Tiniest: Tiniest)
 				local second = Observer.new({ zones = { zone }, safety = false })
 
 				-- Whichever entity is checked first subscribes the second observer to the other's group
-				local other
+				local other: number?
 				first:onEnter(function(entity)
 					if not other then
-						other = if entity == entities[1] then 2 else 1
-						second:subscribe(groups[other])
+						local index = if entity == entities[1] then 2 else 1
+						other = index
+						second:subscribe(groups[index])
 					end
 				end)
 				QuickZone:update(1)
 				QuickZone:update(1)
-				local zoneOfOther = second:getZoneOfEntity(entities[other])
+				local zoneOfOther = second:getZoneOfEntity(entities[other :: number])
 
 				first:destroy()
 				second:destroy()
@@ -2872,7 +2880,7 @@ return function(Tiniest: Tiniest)
 			local observer = Observer.new({ zones = { zone }, groups = { group }, safety = false })
 
 			local firstFired, secondFired = false, false
-			local disconnectFirst
+			local disconnectFirst: () -> ()
 			disconnectFirst = observer:onEnter(function()
 				firstFired = true
 				disconnectFirst()
@@ -3027,7 +3035,7 @@ return function(Tiniest: Tiniest)
 
 		Test('Leaves nothing behind when the observer, group or entity goes away.', function()
 			local zones = {}
-			local teardowns = {
+			local teardowns: { (QuickZone.Observer<any>, QuickZone.Group<any>, any) -> () } = {
 				function(observer, _, _)
 					observer:destroy()
 				end,

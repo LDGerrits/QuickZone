@@ -40,7 +40,7 @@ function tiniest_time.configure(options: Options)
 	local self = {}
 	self.is_tiniest_plugin = true
 
-	local start_times = {}
+	local start_times: { [{ Test } | Test]: number } = {}
 
 	function self.before_run(tests: { Test }, _): ()
 		start_times[tests] = options.get_timestamp()

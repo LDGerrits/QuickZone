@@ -1,6 +1,11 @@
 -- From dphfox/tiniest, licenced under BSD
 --!strict
 
+type Pair = {
+	key: string,
+	value: string,
+}
+
 local function tiniest_quote(x: unknown, given_indent_amount: number?): string
 	if type(x) == 'nil' or type(x) == 'number' or type(x) == 'boolean' or type(x) == 'userdata' then
 		return tostring(x)
@@ -9,7 +14,7 @@ local function tiniest_quote(x: unknown, given_indent_amount: number?): string
 	elseif type(x) == 'function' then
 		return 'function() ... end'
 	elseif type(x) == 'table' then
-		local metatable = getmetatable(x) :: any
+		local metatable = getmetatable(x :: any)
 		if typeof(metatable) == 'table' and metatable.__tostring then
 			return tostring(x)
 		end
@@ -20,19 +25,16 @@ local function tiniest_quote(x: unknown, given_indent_amount: number?): string
 		local inner_indent = string.rep('  ', inner_indent_amount)
 
 		local tbl: { [any]: any } = x :: any
-		local sorted_pairs = {}
+		local sorted_pairs: { Pair } = {}
 		for key, value in tbl do
 			table.insert(sorted_pairs, {
 				key = tiniest_quote(key, inner_indent_amount),
 				value = tiniest_quote(value, inner_indent_amount),
 			})
 		end
-		table.sort(
-			sorted_pairs,
-			function(a: index<typeof(sorted_pairs), number>, b: index<typeof(sorted_pairs), number>)
-				return a.key < b.key
-			end
-		)
+		table.sort(sorted_pairs, function(a: Pair, b: Pair)
+			return a.key < b.key
+		end)
 		local frozen = table.isfrozen(tbl)
 		local lines = { if frozen then 'table.freeze {' else '{' }
 		for _, pair in sorted_pairs do

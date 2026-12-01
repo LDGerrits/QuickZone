@@ -44,7 +44,12 @@ end
 function Callbacks.connect(list: CallbackList, callback: Types.ObserverCallback): () -> ()
 	table.insert(list, callback)
 
+	local connected = true
 	return function()
+		if not connected then
+			return
+		end
+		connected = false
 		local idx = table.find(list, callback)
 		if not idx then
 			return
