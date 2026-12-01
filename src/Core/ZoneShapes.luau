@@ -22,6 +22,23 @@ local INV_SQRT3 = 1 / math.sqrt(3)
 -- Kept off every clear radius, so float rounding at a zone's face can't put a point on the wrong side
 local CLEAR_MARGIN = 1e-3
 
+-- Type the vector library with Vector3 for luau-lsp; inlined, so each call stays a fast built-in
+local function dot(a: Vector3, b: Vector3): number
+	return vector.dot(a :: any, b :: any)
+end
+
+local function absOf(v: Vector3): Vector3
+	return vector.abs(v :: any) :: any
+end
+
+local function minOf(a: Vector3, b: Vector3): Vector3
+	return vector.min(a :: any, b :: any) :: any
+end
+
+local function maxOf(a: Vector3, b: Vector3): Vector3
+	return vector.max(a :: any, b :: any) :: any
+end
+
 local ZoneShapes = {}
 
 ZoneShapes.zoneSlotCount = 0
@@ -100,7 +117,7 @@ local MIN_REBUILD_LIMIT = 32
 local RELEASE_SCRATCH_FROM = 65536
 
 local function isAxis(direction: Vector3): boolean
-	local magnitude = vector.abs(direction)
+	local magnitude = absOf(direction)
 	return magnitude == Vector3.xAxis or magnitude == Vector3.yAxis or magnitude == Vector3.zAxis
 end
 
@@ -164,7 +181,7 @@ local function removeStatic(slot: number): boolean
 end
 
 local function extentsOf(halfSize: Vector3, shapeType: number): Vector3
-	local extents = vector.max(halfSize, Vector3.zero)
+	local extents = maxOf(halfSize, Vector3.zero)
 	if shapeType == BALL_SHAPE_VALUE then
 		local radius = math.min(extents.X, extents.Y, extents.Z)
 		return Vector3.new(radius, radius, radius)
@@ -494,30 +511,28 @@ local function leafRadius(
 	local shapeType = shapeTypes[slot]
 	if shapeType == BALL_SHAPE_VALUE then
 		local offset = point - shapePositions[slot]
-		return math.abs(shapeFilledHalfSizes[slot].X - math.sqrt(vector.dot(offset, offset))) * INV_SQRT3
+		return math.abs(shapeFilledHalfSizes[slot].X - math.sqrt(dot(offset, offset))) * INV_SQRT3
 	elseif shapeType == BLOCK_SHAPE_VALUE then
 		local right, up, back = shapeRights[slot], shapeUps[slot], shapeBacks[slot]
 		-- The distances below are in the block's own space, which its axes stretch by at most the square root of the
 		-- largest row sum of their absolute dots, 1 when they are orthonormal; dividing by it keeps them world distances
-		local rightUp, upBack, backRight =
-			math.abs(vector.dot(right, up)), math.abs(vector.dot(up, back)), math.abs(vector.dot(back, right))
+		local rightUp, upBack, backRight = math.abs(dot(right, up)), math.abs(dot(up, back)), math.abs(dot(back, right))
 		local stretch = math.sqrt(
 			math.max(
-				vector.dot(right, right) + rightUp + backRight,
-				vector.dot(up, up) + rightUp + upBack,
-				vector.dot(back, back) + upBack + backRight
+				dot(right, right) + rightUp + backRight,
+				dot(up, up) + rightUp + upBack,
+				dot(back, back) + upBack + backRight
 			)
 		)
 		local offset = point - shapePositions[slot]
 		local half = shapeFilledHalfSizes[slot]
-		local localPoint =
-			vector.abs(Vector3.new(vector.dot(offset, right), vector.dot(offset, up), vector.dot(offset, back)))
-		if vector.min(localPoint, half) == localPoint then
+		local localPoint = absOf(Vector3.new(dot(offset, right), dot(offset, up), dot(offset, back)))
+		if minOf(localPoint, half) == localPoint then
 			local inside = half - localPoint
 			return math.min(inside.X, inside.Y, inside.Z) * INV_SQRT3 / stretch
 		end
-		local outside = vector.max(localPoint - half, Vector3.zero)
-		return math.sqrt(vector.dot(outside, outside)) * INV_SQRT3 / stretch
+		local outside = maxOf(localPoint - half, Vector3.zero)
+		return math.sqrt(dot(outside, outside)) * INV_SQRT3 / stretch
 	end
 
 	return 0
@@ -551,7 +566,7 @@ end
 function ZoneShapes.holdsPoint(slot: number, point: Vector3): boolean
 	if treeExact[slot] then
 		local min, max = boundsOf(slot)
-		return vector.max(min, point) == point and vector.min(max, point) == point
+		return maxOf(min, point) == point and minOf(max, point) == point
 	end
 	return ZoneShapes.containsPoint(slot, point)
 end
