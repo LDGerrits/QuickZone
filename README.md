@@ -59,29 +59,35 @@
 
 Milliseconds of CPU per frame, lower is better. Every entity is checked 30 times per second.
 
-| Zones × entities | QuickZone | ZoneService | SimpleZone | ZonePlus |
-| --- | --- | --- | --- | --- |
-| 1,000 × 500 | **0.24** | 0.31 | 1.11 | 17.7 |
-| 10,000 × 100 | **0.13** | 0.31 | 17.0 | 55.8 |
-| 10,000 × 2,000 | **1.89** | 2.53 | 16.3 | — |
-| 10,000 × 10,000 | **6.22** | 12.6 | 36.8 | — |
-| 1,000,000 × 500 | **1.08** | 23.2 | — | — |
+| Zones × entities | QuickZone | SimpleZone | ZonePlus |
+| --- | --- | --- | --- |
+| 1,000 × 500 | **0.24** | 1.11 | 17.7 |
+| 10,000 × 100 | **0.13** | 17.0 | 55.8 |
+| 10,000 × 2,000 | **1.89** | 16.3 | — |
+| 10,000 × 10,000 | **6.22** | 36.8 | — |
 
-ZonePlus took 110 seconds to set up 10,000 zones and used 1.2 GB of memory with 100 entities, so the larger scenes weren't run for it. A QuickZone zone takes 400 to 600 bytes, and a million of them are set up in under 3 seconds.
+ZonePlus took 110 seconds to set up 10,000 zones and used 1.2 GB of memory with 100 entities, so the larger scenes weren't run for it.
 
-With 10,000 zones and 10,000 entities, in different situations:
+QuickZone keeps going far past that. With 500 entities teleporting every frame:
 
-| Scene | QuickZone | ZoneService |
+| Zones | Setup | Per frame |
 | --- | --- | --- |
-| Entities walk | **3.55** | 9.10 |
-| Entities stand still | **1.00** | 8.80 |
-| Rotated zones | **7.83** | 16.2 |
-| Ball zones | **4.65** | 8.51 |
-| Zones and entities move | **10.5** | 18.7 |
-| Hitboxes spawn every frame | **4.86** | 12.4 |
-| Every entity teleports every frame | 13.5 | **11.7** |
+| 1,000,000 | 2.6 s | 1.08 ms |
+| 4,000,000 | 21 s | 2.45 ms |
 
-Measured in Roblox Studio with QuickZone 1.6.0, ZoneService 0.5.0, SimpleZone and ZonePlus 3.2.0: the median of 3 to 5 runs, timing only each library's update, with sampled answers checked against brute force.
+A zone takes 400 to 600 bytes. With 10,000 zones and 10,000 entities, QuickZone costs per frame:
+
+| Scene | Per frame |
+| --- | --- |
+| Entities stand still | 1.00 ms |
+| Entities walk | 3.55 ms |
+| Ball zones | 4.65 ms |
+| Hitboxes spawn every frame | 4.86 ms |
+| Rotated zones | 7.83 ms |
+| Zones and entities move | 10.5 ms |
+| Every entity teleports every frame | 13.5 ms |
+
+Measured in Roblox Studio with QuickZone 1.6.0, SimpleZone and ZonePlus 3.2.0: the median of 3 to 5 runs, timing only each library's update, with sampled answers checked against brute force.
 
 ## Contributing
 
