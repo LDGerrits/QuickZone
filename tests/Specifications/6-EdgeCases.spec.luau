@@ -21,6 +21,7 @@ local Entities = require(ReplicatedStorage.QuickZone.Core.Entities)
 local Links = require(ReplicatedStorage.QuickZone.Core.Links)
 local Memberships = require(ReplicatedStorage.QuickZone.Core.Memberships)
 local Registry = require(ReplicatedStorage.QuickZone.Core.Registry)
+local Types = require(ReplicatedStorage.QuickZone.Types)
 local Zone = QuickZone.Zone
 local Group = QuickZone.Group
 local Observer = QuickZone.Observer
@@ -43,7 +44,7 @@ return function(Tiniest: Tiniest)
 			withCleanup(function(track)
 				local rng = Random.new(77)
 				local origin = Vector3.new(-30000, 0, -30000)
-				local normal = {}
+				local normal: { Types.Zone } = {}
 				for i = 1, 30 do
 					table.insert(normal, track(Zone.new(Util.randomZoneConfig(rng, origin, 40, i % 2 == 0))))
 				end
@@ -67,12 +68,14 @@ return function(Tiniest: Tiniest)
 				local degenerate = {}
 				for _, config in configs do
 					for _, isDynamic in { false, true } do
-						local ok, zone = pcall(Zone.new, {
-							cframe = config.cframe,
-							size = config.size,
-							shape = 'Block',
-							isDynamic = isDynamic,
-						})
+						local ok, zone = pcall(function()
+							return Zone.new({
+								cframe = config.cframe,
+								size = config.size,
+								shape = 'Block',
+								isDynamic = isDynamic,
+							})
+						end)
 						if ok then
 							table.insert(degenerate, track(zone))
 						end
@@ -199,9 +202,12 @@ return function(Tiniest: Tiniest)
 				for _, cframe in { CFrame.new(center), turned } do
 					for _, isDynamic in { false, true } do
 						withCleanup(function(track)
-							local zone = track(
-								Zone.new({ cframe = cframe, size = sizes[shape], shape = shape, isDynamic = isDynamic })
-							)
+							local zone = track(Zone.new({
+								cframe = cframe,
+								size = sizes[shape],
+								shape = shape :: Types.ShapeType,
+								isDynamic = isDynamic,
+							}))
 							local entities = {}
 							for x = -5, 5, 0.5 do
 								for y = -5, 5, 0.5 do
@@ -382,7 +388,7 @@ return function(Tiniest: Tiniest)
 					covered[Entities.entityData[k.entity].strategy] = true
 				end
 				local missing = {}
-				for name, id in Config.Strategy do
+				for name, id in Config.Strategy :: { [string]: number } do
 					if not covered[id] then
 						table.insert(missing, name)
 					end
@@ -534,7 +540,7 @@ return function(Tiniest: Tiniest)
 						function()
 							return observer:iterEntitiesInZone(zone)
 						end,
-					}
+					} :: { () -> any }
 				do
 					local ok, err = pcall(function()
 						local count = 0
@@ -994,7 +1000,7 @@ return function(Tiniest: Tiniest)
 			withCleanup(function(track)
 				local zone = Zone.new({ cframe = CFrame.new(-28000, 0, -28700), size = Vector3.one })
 				local fired = false
-				local disconnectSecond
+				local disconnectSecond: () -> ()
 				zone:onDestroy(function()
 					disconnectSecond()
 				end)
@@ -1033,12 +1039,15 @@ return function(Tiniest: Tiniest)
 					Vector3.new(10, -2, 4),
 					Vector3.zero,
 				}
-				local zones = {}
+				local zones: { Types.Zone } = {}
 				for i, size in sizes do
 					for j, shape in { 'Ball', 'Cylinder' } do
 						local center = origin + Vector3.new(i * 30, j * 30, 0)
 						local cframe = CFrame.new(center) * CFrame.fromOrientation(0.3 * i, 0.5 * j, 0)
-						table.insert(zones, track(Zone.new({ cframe = cframe, size = size, shape = shape })))
+						table.insert(
+							zones,
+							track(Zone.new({ cframe = cframe, size = size, shape = shape :: Types.ShapeType }))
+						)
 					end
 				end
 				local observer = track(Observer.new({ zones = zones, groups = {} }))
@@ -1160,7 +1169,7 @@ return function(Tiniest: Tiniest)
 				local third = track(Group.new({ autoClean = false }))
 				local observer = track(Observer.new({ zones = { zone }, groups = { first, second }, safety = false }))
 				local names = { [first] = 'first', [second] = 'second', [third] = 'third' }
-				local events = {}
+				local events: { string } = {}
 				observer:onGroupEnter(function(group)
 					table.insert(events, `+{names[group]}`)
 				end)
@@ -1595,7 +1604,7 @@ return function(Tiniest: Tiniest)
 						zone = { zones = { zone, group :: any }, groups = { group } },
 						deadGroup = { zones = { zone }, groups = { group, deadGroup } },
 						deadZone = { zones = { zone, deadZone }, groups = { group } },
-					}
+					} :: { [string]: { zones: { any }, groups: { any } } }
 				do
 					if not pcall(Observer.new, config :: any) then
 						table.insert(refused, label)
@@ -1701,7 +1710,7 @@ return function(Tiniest: Tiniest)
 						end
 						task.wait()
 						change()
-						player:LoadCharacter()
+						player:LoadCharacterAsync()
 					end)
 					Players.CharacterAutoLoads = true
 					if not ok then
@@ -1731,7 +1740,7 @@ return function(Tiniest: Tiniest)
 				cleared:clear()
 				QuickZone:removeEntity(player)
 				destroyed:destroy()
-				player:LoadCharacter()
+				player:LoadCharacterAsync()
 
 				Expect(cleared:contains(player)).is(false)
 				Expect(removed:contains(player)).is(false)

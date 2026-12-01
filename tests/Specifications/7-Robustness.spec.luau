@@ -14,6 +14,7 @@ local Util = require(TestFolder.Util)
 local withCleanup = Util.withCleanup
 
 local QuickZone = require(ReplicatedStorage.QuickZone)
+local Types = require(ReplicatedStorage.QuickZone.Types)
 local Entities = require(ReplicatedStorage.QuickZone.Core.Entities)
 local Memberships = require(ReplicatedStorage.QuickZone.Core.Memberships)
 local Registry = require(ReplicatedStorage.QuickZone.Core.Registry)
@@ -29,7 +30,17 @@ local NAN = 0 / 0
 local INF = math.huge
 local AWAY = Vector3.new(0, 5000, 0)
 
-local function cube(position: Vector3, size: number?): { cframe: CFrame, size: Vector3 }
+type ZoneConfig = {
+	cframe: CFrame,
+	size: Vector3,
+	shape: Types.ShapeType?,
+	reference: (Attachment | BasePart | Bone)?,
+	isDynamic: boolean?,
+	metadata: any?,
+	autoSync: boolean?,
+}
+
+local function cube(position: Vector3, size: number?): ZoneConfig
 	return { cframe = CFrame.new(position), size = Vector3.one * (size or 10) }
 end
 
@@ -132,12 +143,12 @@ return function(Tiniest: Tiniest)
 						track(Observer.new({ zones = { zoneA, zoneB }, groups = { group }, safety = false }))
 					QuickZone:update(1)
 
-					local destroyed = nil
+					local destroyed: Types.Zone? = nil
 					local function name(zone: any): string
 						return if zone == destroyed then 'destroyed' else 'other'
 					end
 					local events = {}
-					observer:onEnter(function(_, zone)
+					observer:onEnter(function(_, zone: Types.Zone)
 						if not destroyed then
 							destroyed = zone
 							table.insert(events, 'destroy')
@@ -285,7 +296,7 @@ return function(Tiniest: Tiniest)
 				local results = {}
 				for _, safety in { false, true } do
 					local observer = track(Observer.new({ zones = { zone }, groups = { group }, safety = safety }))
-					local events = {}
+					local events: { string } = {}
 					local disconnectSecond, disconnectThird
 					observer:onEnter(function()
 						table.insert(events, 'first')
@@ -442,7 +453,7 @@ return function(Tiniest: Tiniest)
 					zones:destroy()
 
 					Expect(table.concat(events, ' ')).is('exit')
-					Expect(next(Memberships.zonesBeingDestroyed)).is(nil)
+					Expect((next(Memberships.zonesBeingDestroyed))).is(nil)
 				end)
 			end
 		)
@@ -531,7 +542,7 @@ return function(Tiniest: Tiniest)
 				local group = track(Group.new())
 				local observer = track(Observer.new({ zones = {}, groups = {} }))
 				local refused = 0
-				for _, object in { zone, zones, group, observer } do
+				for _, object: any in { zone, zones, group, observer } do
 					if refuses('function', object.onDestroy, object, 42) then
 						refused += 1
 					end
@@ -557,11 +568,11 @@ return function(Tiniest: Tiniest)
 				local refused = {}
 				for _, case in
 					{
-						{ 'setCFrame', nil },
-						{ 'setCFrame', position },
-						{ 'setSize', 10 },
-						{ 'setSize', nil },
-						{ 'setPosition', CFrame.new() },
+						{ 'setCFrame', nil :: any },
+						{ 'setCFrame', position :: any },
+						{ 'setSize', 10 :: any },
+						{ 'setSize', nil :: any },
+						{ 'setPosition', CFrame.new() :: any },
 						{ 'setReference', 'Part' },
 					}
 				do
@@ -705,7 +716,7 @@ return function(Tiniest: Tiniest)
 					QuickZone:update(1)
 
 					-- The entity moves to the zone of zones, then the group's destroy exits it
-					local fromCallback = {}
+					local fromCallback: { boolean } = {}
 					observer:onExit(function()
 						table.insert(fromCallback, (pcall(observer.unsubscribe, observer, group)))
 						table.insert(fromCallback, (pcall(observer.detach, observer, zone)))
@@ -1495,7 +1506,7 @@ return function(Tiniest: Tiniest)
 						end
 					end)
 					-- The first in the bucket runs the callback, the second is checked after it in the same tick
-					local bucket = Routing.buckets[37.25]
+					local bucket = Routing.buckets[37.25] :: { { Position: Vector3 } }
 					bucket[1].Position = target
 					bucket[2].Position = position
 					for _ = 1, 3 do
@@ -1767,7 +1778,7 @@ return function(Tiniest: Tiniest)
 				Expect(QuickZone:getEntityOfReference(player)).is(new)
 				Expect(group:getEntities()[1]).is(player)
 			end)
-			player:LoadCharacter()
+			player:LoadCharacterAsync()
 		end)
 
 		Test('An exit callback adding the player to a group while its part goes leaves that part out.', function()
@@ -1792,7 +1803,7 @@ return function(Tiniest: Tiniest)
 				local secondWhileGone = #second:getEntities()
 				local groupsOfOld = #QuickZone:getGroupsOfEntity(hrp)
 
-				player:LoadCharacter()
+				player:LoadCharacterAsync()
 				waitForCharacter()
 				task.wait()
 
@@ -1856,7 +1867,7 @@ return function(Tiniest: Tiniest)
 				local second = track(Zone.new(cube(position + Vector3.new(8, 0, 0))))
 				local observer = track(Observer.new({ zones = { first, second }, groups = { group }, safety = false }))
 				local events = {}
-				observer:onTransition(function(reference)
+				observer:onTransition(function(reference: Instance)
 					table.insert(events, if reference == hrp then 'transition' else 'other')
 				end)
 				observer:onPlayerEnter(function()
@@ -1974,7 +1985,7 @@ return function(Tiniest: Tiniest)
 				local group = track(Group.new({ entities = { player }, autoClean = false }))
 				group:remove(hrp)
 				local contained = group:contains(player)
-				player:LoadCharacter()
+				player:LoadCharacterAsync()
 				waitForCharacter()
 				task.wait()
 
@@ -1989,7 +2000,7 @@ return function(Tiniest: Tiniest)
 				waitForCharacter()
 				local group = track(Group.new({ entities = { player }, autoClean = false }))
 				group:remove(player)
-				player:LoadCharacter()
+				player:LoadCharacterAsync()
 				local character = waitForCharacter()
 				task.wait()
 				local hrp = character:FindFirstChild('HumanoidRootPart') :: BasePart

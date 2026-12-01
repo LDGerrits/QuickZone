@@ -43,7 +43,7 @@ function tiniest_for_roblox.configure(options: Options)
 	self.format_run = tiniest_pretty.format_run
 
 	local tiniest = tiniest.configure({
-		plugins = { tiniest_time :: any, tiniest_pretty },
+		plugins = { tiniest_time :: any, tiniest_pretty :: any },
 	})
 	self.describe = tiniest.describe
 	self.test = tiniest.test
@@ -69,7 +69,7 @@ function tiniest_for_roblox.configure(options: Options)
 				end
 				local children = ancestor:GetChildren()
 				if #children > 0 then
-					table.sort(children, function(a, b)
+					table.sort(children, function(a: Instance, b: Instance)
 						return a.Name < b.Name
 					end)
 					for _, child in children do
