@@ -149,7 +149,7 @@ end
 
 	```lua
 	local disconnect = observer:onEnter(function(entity, zone)
-		print(entity.Name .. ' entered ' .. zone.id)
+		print(entity.Name .. ' entered zone ' .. zone:getId())
 	end)
 	```
 
