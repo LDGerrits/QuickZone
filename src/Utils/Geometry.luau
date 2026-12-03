@@ -47,25 +47,25 @@ function Geometry.getBounds(
 	backAxis: Vector3,
 	halfSize: Vector3
 ): (Vector3, Vector3)
-	local right: Vector3 = vector.cross(upAxis :: any, backAxis :: any) :: any
-	local up: Vector3 = vector.cross(backAxis :: any, rightAxis :: any) :: any
-	local back: Vector3 = vector.cross(rightAxis :: any, upAxis :: any) :: any
-	local det = math.abs(vector.dot(rightAxis :: any, right :: any))
+	local rightNormal: Vector3 = vector.cross(upAxis :: any, backAxis :: any) :: any
+	local upNormal: Vector3 = vector.cross(backAxis :: any, rightAxis :: any) :: any
+	local backNormal: Vector3 = vector.cross(rightAxis :: any, upAxis :: any) :: any
+	local det = math.abs(vector.dot(rightAxis :: any, rightNormal :: any))
 	if det == 0 then
 		return NEGATIVE_HUGE_VECTOR, HUGE_VECTOR
 	end
 
 	local extent: Vector3 = (
-		vector.abs(right :: any) :: any * halfSize.X
-		+ vector.abs(up :: any) :: any * halfSize.Y
-		+ vector.abs(back :: any) :: any * halfSize.Z
+		vector.abs(rightNormal :: any) :: any * halfSize.X
+		+ vector.abs(upNormal :: any) :: any * halfSize.Y
+		+ vector.abs(backNormal :: any) :: any * halfSize.Z
 	) / det
 	-- An infinite size, as for a kill plane, multiplies a zero component into NaN
 	if extent ~= extent then
 		extent = Vector3.new(
-			reach(right.X, halfSize.X) + reach(up.X, halfSize.Y) + reach(back.X, halfSize.Z),
-			reach(right.Y, halfSize.X) + reach(up.Y, halfSize.Y) + reach(back.Y, halfSize.Z),
-			reach(right.Z, halfSize.X) + reach(up.Z, halfSize.Y) + reach(back.Z, halfSize.Z)
+			reach(rightNormal.X, halfSize.X) + reach(upNormal.X, halfSize.Y) + reach(backNormal.X, halfSize.Z),
+			reach(rightNormal.Y, halfSize.X) + reach(upNormal.Y, halfSize.Y) + reach(backNormal.Y, halfSize.Z),
+			reach(rightNormal.Z, halfSize.X) + reach(upNormal.Z, halfSize.Y) + reach(backNormal.Z, halfSize.Z)
 		) / det
 	end
 

@@ -2271,5 +2271,57 @@ return function(Tiniest: Tiniest)
 				Expect(late:isDynamic()).is_true()
 			end)
 		end)
+		Test("Every observer catches up after a tick's thread is killed between two of them.", function()
+			withCleanup(function(track)
+				local position = Vector3.new(-49800, 0, 41000)
+				local entity = { Position = position }
+				local zone = track(Zone.new(cube(position)))
+				local group = track(Group.new({ entities = { entity }, autoClean = false }))
+				local first = track(Observer.new({ zones = { zone }, groups = { group }, safety = false }))
+				local second = track(Observer.new({ zones = { zone }, groups = { group }, safety = false }))
+				local stall = true
+				local function stallOnce()
+					if stall then
+						stall = false
+						task.wait(0.1)
+					end
+				end
+				first:onEnter(stallOnce)
+				second:onEnter(stallOnce)
+
+				QuickZone:setEnabled(false)
+				local ok, err = pcall(function()
+					local thread = task.spawn(QuickZone.update, QuickZone, 1)
+					task.cancel(thread)
+					QuickZone:update(1)
+					QuickZone:update(1)
+
+					Expect(first:getZoneOfEntity(entity)).is(zone)
+					Expect(second:getZoneOfEntity(entity)).is(zone)
+				end)
+				QuickZone:setEnabled(true)
+				if not ok then
+					error(err, 0)
+				end
+			end)
+		end)
+
+		Test('A block whose CFrame repeats an axis is not trusted by its box alone.', function()
+			withCleanup(function(track)
+				local position = Vector3.new(-50000, 0, 41000)
+				local degenerate = CFrame.new(position.X, position.Y, position.Z, 1, 1, 0, 0, 0, 0, 0, 0, 1)
+				local zone = track(Zone.new({ cframe = degenerate, size = Vector3.one * 4 }))
+				local far = position + Vector3.new(0, 0, 1000)
+				local entity = { Position = far }
+				local group = track(Group.new({ entities = { entity }, autoClean = false }))
+				local observer = track(Observer.new({ zones = { zone }, groups = { group }, safety = false }))
+
+				QuickZone:update(1)
+
+				Expect(zone:isPointInside(far)).never_is_true()
+				Expect(observer:getZoneOfEntity(entity)).is(nil)
+				Expect(table.find(QuickZone:getZonesAtPoint(far), zone)).is(nil)
+			end)
+		end)
 	end)
 end

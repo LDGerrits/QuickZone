@@ -81,7 +81,7 @@ local hasStale = false
 local staticCount = 0
 local recentStaticSlots = {} :: { [number]: true }
 local recentCount = 0
-local heldSlots = {} :: { number }
+local orphanLeafSlots = {} :: { number }
 
 local RECENT_FROM = 256
 local REBUILD_SHARE = 8
@@ -91,6 +91,14 @@ local RELEASE_SCRATCH_FROM = 65536
 local function isAxis(direction: Vector3): boolean
 	local magnitude: Vector3 = vector.abs(direction :: any) :: any
 	return magnitude == Vector3.xAxis or magnitude == Vector3.yAxis or magnitude == Vector3.zAxis
+end
+
+local function isAxisPermutation(right: Vector3, up: Vector3, back: Vector3): boolean
+	return isAxis(right)
+		and isAxis(up)
+		and isAxis(back)
+		and (vector.abs(right :: any) :: any + vector.abs(up :: any) :: any + vector.abs(back :: any) :: any)
+			== Vector3.one
 end
 
 local function changesOf(isDynamic: boolean): Types.ZoneChanges
@@ -144,7 +152,7 @@ local function removeStatic(slot: number): boolean
 		return false
 	end
 
-	if #heldSlots + 1 >= rebuildLimit() then
+	if #orphanLeafSlots + 1 >= rebuildLimit() then
 		requestRebuild(staticTree)
 	end
 	return true
@@ -162,6 +170,7 @@ local function extentsOf(halfSize: Vector3, shapeType: number): Vector3
 	return extents
 end
 
+-- CFrame and Vector3 both hold float32 numbers, so cframeOf rebuilds the exact CFrame, scaled or skewed ones too
 local function partsOf(cframe: CFrame): (Vector3, Vector3, Vector3, Vector3)
 	local x, y, z, r00, r01, r02, r10, r11, r12, r20, r21, r22 = cframe:GetComponents()
 	return Vector3.new(x, y, z), Vector3.new(r00, r10, r20), Vector3.new(r01, r11, r21), Vector3.new(r02, r12, r22)
@@ -195,9 +204,7 @@ end
 
 local function isAxisAligned(slot: number): boolean
 	return shapeTypes[slot] == BLOCK_SHAPE_VALUE
-		and isAxis(shapeRights[slot])
-		and isAxis(shapeUps[slot])
-		and isAxis(shapeBacks[slot])
+		and isAxisPermutation(shapeRights[slot], shapeUps[slot], shapeBacks[slot])
 end
 
 local function deriveWorldShape(
@@ -267,7 +274,7 @@ local function deriveWorldShape(
 	end
 
 	treeExact[slot] = nil
-	staleSlots[slot] = shapeType == BLOCK_SHAPE_VALUE and (unrotated or (isAxis(right) and isAxis(up) and isAxis(back)))
+	staleSlots[slot] = shapeType == BLOCK_SHAPE_VALUE and (unrotated or isAxisPermutation(right, up, back))
 	hasStale = true
 
 	requestRefit(if isDynamic then dynamicTree elseif recentStaticSlots[slot] then recentTree else staticTree)
@@ -404,12 +411,12 @@ function ZoneShapes.remove(slot: number)
 	local isDynamic = dynamicSlots[slot] == true
 	ZoneShapes.touch(slot)
 
-	local holdSlot = false
+	local leafStays = false
 	if isDynamic then
 		dynamicSlots[slot] = nil
 		requestRebuild(dynamicTree)
 	else
-		holdSlot = removeStatic(slot)
+		leafStays = removeStatic(slot)
 	end
 
 	if shapeHalfSizes[slot] then
@@ -430,7 +437,7 @@ function ZoneShapes.remove(slot: number)
 	staleSlots[slot] = nil
 
 	ZoneShapes.zoneSlotIds[slot] = nil
-	table.insert(if holdSlot then heldSlots else ZoneShapes.freeZoneSlots, slot)
+	table.insert(if leafStays then orphanLeafSlots else ZoneShapes.freeZoneSlots, slot)
 end
 
 function ZoneShapes.containsPoint(slot: number, point: Vector3): boolean
@@ -478,7 +485,7 @@ local function leafRadius(
 			math.abs(vector.dot(right :: any, up :: any)),
 			math.abs(vector.dot(up :: any, back :: any)),
 			math.abs(vector.dot(back :: any, right :: any))
-		local stretch = math.sqrt(
+		local maxAxisStretch = math.sqrt(
 			math.max(
 				vector.dot(right :: any, right :: any) + rightUp + backRight,
 				vector.dot(up :: any, up :: any) + rightUp + upBack,
@@ -496,10 +503,10 @@ local function leafRadius(
 		) :: any
 		if vector.min(localPoint :: any, half :: any) :: any == localPoint then
 			local inside = half - localPoint
-			return math.min(inside.X, inside.Y, inside.Z) * INV_SQRT3 / stretch
+			return math.min(inside.X, inside.Y, inside.Z) * INV_SQRT3 / maxAxisStretch
 		end
 		local outside: Vector3 = vector.max((localPoint - half) :: any, Vector3.zero :: any) :: any
-		return math.sqrt(vector.dot(outside :: any, outside :: any)) * INV_SQRT3 / stretch
+		return math.sqrt(vector.dot(outside :: any, outside :: any)) * INV_SQRT3 / maxAxisStretch
 	end
 
 	return 0
@@ -556,7 +563,9 @@ function ZoneShapes.rebuildTrees()
 		updateTree(dynamicTree, dynamicSlots)
 	end
 
-	if staticTree.pendingUpdate == 'refit' and (#heldSlots > 0 or not LinearBVH.tryRefit(staticTree, leafBoxes)) then
+	if
+		staticTree.pendingUpdate == 'refit' and (#orphanLeafSlots > 0 or not LinearBVH.tryRefit(staticTree, leafBoxes))
+	then
 		requestRebuild(staticTree)
 	end
 	if staticTree.pendingUpdate == 'rebuild' then
@@ -564,10 +573,10 @@ function ZoneShapes.rebuildTrees()
 		recentCount = 0
 		requestRebuild(recentTree)
 		local freeZoneSlots = ZoneShapes.freeZoneSlots
-		for _, slot in heldSlots do
+		for _, slot in orphanLeafSlots do
 			table.insert(freeZoneSlots, slot)
 		end
-		table.clear(heldSlots)
+		table.clear(orphanLeafSlots)
 		LinearBVH.build(staticTree, zoneSlotIds, leafBoxes, dynamicSlots)
 		if staticTree.count >= RELEASE_SCRATCH_FROM then
 			LinearBVH.releaseScratch()
@@ -579,6 +588,7 @@ function ZoneShapes.rebuildTrees()
 		updateTree(recentTree, recentStaticSlots)
 	end
 
+	-- Removed one by one so the table can shrink again; table.clear would keep its largest size for good
 	if hasStale then
 		for slot, aligned in staleSlots do
 			treeExact[slot] = aligned
