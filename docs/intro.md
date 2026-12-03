@@ -59,7 +59,7 @@ Milliseconds of CPU per frame with 500 moving entities.
 
 ✗ means the library can't handle that many zones: ZonePlus runs out of memory, and SimpleZone gets slower with every zone it has. QuickZone held 60 FPS in every row.
 
-Measured in Roblox Studio with QuickZone 1.6.0-beta.1, SimpleZone and ZonePlus 3.2.0, median of 3 to 5 runs.
+Measured in Roblox Studio with QuickZone 1.6.0-beta.1, SimpleZone and ZonePlus 3.2.0.
 
 ## Installation
 
