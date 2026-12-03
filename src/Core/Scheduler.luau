@@ -80,9 +80,6 @@ local NOWHERE = Vector3.new(0 / 0, 0 / 0, 0 / 0)
 
 local UNCHECKED_VERSION = -1
 
--- After a check, an entity that moved less than CLEAR_AFTER_MOVE on every axis since its previous check gets a cube
--- of up to MAX_CLEAR_RADIUS studs around it in which no zone can change its answer. Its checks are skipped while it
--- stays inside, until a zone change reaches the cube.
 local MAX_CLEAR_RADIUS = 32
 local CLEAR_AFTER_MOVE = 8
 
@@ -161,7 +158,6 @@ local function acceptsSoleHit(slot: number, position: Vector3): boolean
 	return isAttachedTo(slot, ctx_soleObserverId) and (treeExact[slot] or containsPoint(slot, position))
 end
 
--- Whether the zone still holds the position, as a tree query would find it
 local function stillHolds(zoneId: number, observerId: number, position: Vector3): boolean
 	local zone = zoneIdToZoneObj[zoneId]
 	if not zone then
@@ -213,8 +209,6 @@ local function runTick(dt: number)
 	local dynamicVersion = ZoneShapes.dynamicVersion
 	local staticVersion = ZoneShapes.staticVersion
 	local logicVersion = Routing.logicVersion
-	-- Entities that watch no dynamic zone rest on staticStamp, so a moving dynamic zone leaves them resting. A tick
-	-- that changes zones arms no region, as zones that change tend to change again the next tick
 	local staticArm, fullArm = staticStamp, fullStamp
 	local staticChanged = logicVersion ~= stampedLogic or staticVersion ~= stampedStatic
 	if staticChanged or dynamicVersion ~= stampedDynamic then
@@ -315,7 +309,6 @@ local function runTick(dt: number)
 				if not shouldCheck then
 					local clearRadius = data.clearRadius
 					if clearRadius > 0 then
-						-- False for a NaN position, which then counts as moved below
 						local offset: Vector3 = vector.abs((position - data.clearCenter) :: any) :: any
 						if offset.X < clearRadius and offset.Y < clearRadius and offset.Z < clearRadius then
 							inClear = true
@@ -408,8 +401,6 @@ local function runTick(dt: number)
 						local currentZoneId = current[soleObserverId]
 						local zoneIdx = nil
 						if observer and observer.enabled then
-							-- The entity keeps its zone while that zone holds it, else takes the first one that does,
-							-- dynamic zones first
 							if currentZoneId and stillHolds(currentZoneId, soleObserverId, position) then
 								zoneIdx = currentZoneId
 							else
@@ -434,8 +425,6 @@ local function runTick(dt: number)
 								exitMembership(soleObserverId, entity, data)
 							end
 						elseif zoneIdx ~= currentZoneId then
-							-- No callback ran since this entity's check began, so the observer is still enabled and
-							-- attached to the zone (both checked above), and the entity's links are unchanged
 							local zone = zoneIdToZoneObj[zoneIdx]
 							if zone then
 								local soleObserver = observer :: Types.InternalObserver
@@ -542,7 +531,6 @@ local function runTick(dt: number)
 						moved.X < CLEAR_AFTER_MOVE
 						and moved.Y < CLEAR_AFTER_MOVE
 						and moved.Z < CLEAR_AFTER_MOVE
-						-- When every dynamic zone moves, the next tick undoes any clear cube near one
 						and not (needsDynamic and ZoneShapes.dynamicChurn)
 					then
 						data.clearRadius = clearRadiusAt(position, MAX_CLEAR_RADIUS, needsStatic, needsDynamic)
@@ -553,7 +541,6 @@ local function runTick(dt: number)
 				end
 			end
 
-			-- A callback that removed the entity swapped the bucket's last entity into idx
 			if list[idx] == entity then
 				idx += 1
 			end

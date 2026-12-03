@@ -28,9 +28,7 @@ ZoneShapes.zoneSlotCount = 0
 ZoneShapes.freeZoneSlots = {} :: { number }
 ZoneShapes.zoneSlotIds = {} :: { [number]: number }
 ZoneShapes.dynamicSlots = {} :: { [number]: true }
--- The half size a zone tests points against: never negative, and for a ball or cylinder the one its radius fills
 ZoneShapes.shapeFilledHalfSizes = {} :: { [number]: Vector3 }
--- The half size the zone was given, only where it differs from the filled one, as for a ball or cylinder
 ZoneShapes.shapeHalfSizes = {} :: { [number]: Vector3 }
 ZoneShapes.shapeTypes = {} :: { [number]: number }
 ZoneShapes.shapeParts = {} :: { [number]: BasePart? }
@@ -38,22 +36,17 @@ ZoneShapes.shapePositions = {} :: { [number]: Vector3 }
 ZoneShapes.shapeRights = {} :: { [number]: Vector3 }
 ZoneShapes.shapeUps = {} :: { [number]: Vector3 }
 ZoneShapes.shapeBacks = {} :: { [number]: Vector3 }
--- A zone's box, kept only where it isn't its position plus and minus its filled half size: when it is rotated and not a
--- ball, or its size is infinite or NaN
 ZoneShapes.shapeBoundsMin = {} :: { [number]: Vector3 }
 ZoneShapes.shapeBoundsMax = {} :: { [number]: Vector3 }
 ZoneShapes.treeExact = {} :: { [number]: boolean }
--- Slots changed since their trees were last updated, each with whether it is axis-aligned, which treeExact takes then
 ZoneShapes.staleSlots = {} :: { [number]: boolean }
 ZoneShapes.staticChanges = ZoneChanges.new()
 ZoneShapes.dynamicChanges = ZoneChanges.new()
 ZoneShapes.staticTree = LinearBVH.new()
--- Static zones added since the static tree was last built, once it is large, so adding one rebuilds only this tree
 ZoneShapes.recentTree = LinearBVH.new()
 ZoneShapes.dynamicTree = LinearBVH.new()
 ZoneShapes.staticVersion = 0
 ZoneShapes.dynamicVersion = 0
--- Whether the last tree update moved too many dynamic zones to log each one, as when all of them move every frame
 ZoneShapes.dynamicChurn = false
 
 local zoneSlotIds = ZoneShapes.zoneSlotIds
@@ -85,16 +78,12 @@ local leafBoxes: Types.LeafBoxes = {
 -- Whether staleSlots may hold a slot. next() on a large emptied table scans every free node, so hot paths read this.
 local hasStale = false
 
--- A static slot lives in recentTree when it is in recentStaticSlots, else in staticTree. A static zone removed from
--- staticTree stays there as a leaf that no zone owns, and its slot is held until staticTree is rebuilt, so no new
--- zone can take that leaf.
 local staticCount = 0
 local recentStaticSlots = {} :: { [number]: true }
 local recentCount = 0
-local heldSlots = {} :: { number }
+local orphanLeafSlots = {} :: { number }
 
 local RECENT_FROM = 256
--- staticTree is rebuilt once recentTree, or its own leaves that no zone owns, reach this share of it
 local REBUILD_SHARE = 8
 local MIN_REBUILD_LIMIT = 32
 local RELEASE_SCRATCH_FROM = 65536
@@ -140,7 +129,6 @@ local function addStatic(slot: number)
 	end
 end
 
--- Whether the slot's leaf stays in staticTree, so the slot has to be held until staticTree is rebuilt
 local function removeStatic(slot: number): boolean
 	if shapeTypes[slot] == nil or dynamicSlots[slot] then
 		return false
@@ -156,8 +144,7 @@ local function removeStatic(slot: number): boolean
 		return false
 	end
 
-	-- The caller holds this slot after it returns, so it counts as one more held slot
-	if #heldSlots + 1 >= rebuildLimit() then
+	if #orphanLeafSlots + 1 >= rebuildLimit() then
 		requestRebuild(staticTree)
 	end
 	return true
@@ -175,8 +162,7 @@ local function extentsOf(halfSize: Vector3, shapeType: number): Vector3
 	return extents
 end
 
--- A CFrame as its position and the columns of its matrix, which is how a zone keeps it. Both hold float32 numbers,
--- so cframeOf rebuilds the exact CFrame, scaled or skewed ones too.
+-- CFrame and Vector3 both hold float32 numbers, so cframeOf rebuilds the exact CFrame, scaled or skewed ones too
 local function partsOf(cframe: CFrame): (Vector3, Vector3, Vector3, Vector3)
 	local x, y, z, r00, r01, r02, r10, r11, r12, r20, r21, r22 = cframe:GetComponents()
 	return Vector3.new(x, y, z), Vector3.new(r00, r10, r20), Vector3.new(r01, r11, r21), Vector3.new(r02, r12, r22)
@@ -208,7 +194,6 @@ local function boundsOf(slot: number): (Vector3, Vector3)
 	return position - halfSize, position + halfSize
 end
 
--- Whether every point inside the zone's box is inside the zone, so the tree's box test is the whole answer
 local function isAxisAligned(slot: number): boolean
 	return shapeTypes[slot] == BLOCK_SHAPE_VALUE
 		and isAxis(shapeRights[slot])
@@ -239,8 +224,6 @@ local function deriveWorldShape(
 		and math.abs(back.Z) == 1
 	local boundsMin, boundsMax
 	local keepBounds = true
-	-- An infinite size, as for a kill plane, goes through getBounds, which keeps it from turning into NaN. A ball is a
-	-- sphere around its position whatever its CFrame, so it takes these bounds too.
 	if
 		(unrotated or shapeType == BALL_SHAPE_VALUE)
 		and halfSize.X < math.huge
@@ -252,7 +235,6 @@ local function deriveWorldShape(
 	else
 		boundsMin, boundsMax = getBounds(position, right, up, back, halfSize)
 	end
-	-- A NaN position or size would spread NaN to every tree node above the leaf, hiding other zones
 	if boundsMin ~= boundsMin or boundsMax ~= boundsMax then
 		boundsMin, boundsMax = EMPTY_MIN, EMPTY_MAX
 		keepBounds = true
@@ -395,7 +377,6 @@ function ZoneShapes.setDynamic(slot: number, isDynamic: boolean)
 
 	if isDynamic then
 		if removeStatic(slot) then
-			-- The slot stays in use, so it can't be held: its leaf in staticTree goes with a rebuild instead
 			requestRebuild(staticTree)
 		end
 		dynamicSlots[slot] = true
@@ -424,12 +405,12 @@ function ZoneShapes.remove(slot: number)
 	local isDynamic = dynamicSlots[slot] == true
 	ZoneShapes.touch(slot)
 
-	local holdSlot = false
+	local leafStays = false
 	if isDynamic then
 		dynamicSlots[slot] = nil
 		requestRebuild(dynamicTree)
 	else
-		holdSlot = removeStatic(slot)
+		leafStays = removeStatic(slot)
 	end
 
 	if shapeHalfSizes[slot] then
@@ -450,7 +431,7 @@ function ZoneShapes.remove(slot: number)
 	staleSlots[slot] = nil
 
 	ZoneShapes.zoneSlotIds[slot] = nil
-	table.insert(if holdSlot then heldSlots else ZoneShapes.freeZoneSlots, slot)
+	table.insert(if leafStays then orphanLeafSlots else ZoneShapes.freeZoneSlots, slot)
 end
 
 function ZoneShapes.containsPoint(slot: number, point: Vector3): boolean
@@ -471,7 +452,6 @@ function ZoneShapes.containsPoint(slot: number, point: Vector3): boolean
 	)
 end
 
--- How far point can move, on every axis, before it might cross the shape in slot. Its box holds point.
 local function leafRadius(
 	slot: number,
 	point: Vector3,
@@ -482,7 +462,6 @@ local function leafRadius(
 	maxY: number,
 	maxZ: number
 ): number
-	-- A leaf no zone owns any more can't change the answer
 	if zoneSlotIds[slot] == nil then
 		return math.huge
 	elseif treeExact[slot] then
@@ -490,20 +469,17 @@ local function leafRadius(
 		return math.min(px - minX, maxX - px, py - minY, maxY - py, pz - minZ, maxZ - pz)
 	end
 
-	-- A cube of half-width r reaches r * sqrt(3) from its centre, so it clears a shape r * sqrt(3) away
 	local shapeType = shapeTypes[slot]
 	if shapeType == BALL_SHAPE_VALUE then
 		local offset = point - shapePositions[slot]
 		return math.abs(shapeFilledHalfSizes[slot].X - math.sqrt(vector.dot(offset :: any, offset :: any))) * INV_SQRT3
 	elseif shapeType == BLOCK_SHAPE_VALUE then
 		local right, up, back = shapeRights[slot], shapeUps[slot], shapeBacks[slot]
-		-- The distances below are in the block's own space, which its axes stretch by at most the square root of the
-		-- largest row sum of their absolute dots, 1 when they are orthonormal; dividing by it keeps them world distances
 		local rightUp, upBack, backRight =
 			math.abs(vector.dot(right :: any, up :: any)),
 			math.abs(vector.dot(up :: any, back :: any)),
 			math.abs(vector.dot(back :: any, right :: any))
-		local stretch = math.sqrt(
+		local maxAxisStretch = math.sqrt(
 			math.max(
 				vector.dot(right :: any, right :: any) + rightUp + backRight,
 				vector.dot(up :: any, up :: any) + rightUp + upBack,
@@ -521,10 +497,10 @@ local function leafRadius(
 		) :: any
 		if vector.min(localPoint :: any, half :: any) :: any == localPoint then
 			local inside = half - localPoint
-			return math.min(inside.X, inside.Y, inside.Z) * INV_SQRT3 / stretch
+			return math.min(inside.X, inside.Y, inside.Z) * INV_SQRT3 / maxAxisStretch
 		end
 		local outside: Vector3 = vector.max((localPoint - half) :: any, Vector3.zero :: any) :: any
-		return math.sqrt(vector.dot(outside :: any, outside :: any)) * INV_SQRT3 / stretch
+		return math.sqrt(vector.dot(outside :: any, outside :: any)) * INV_SQRT3 / maxAxisStretch
 	end
 
 	return 0
@@ -550,7 +526,6 @@ function ZoneShapes.clearRadius(point: Vector3, maxRadius: number, useStatic: bo
 	return if radius > 0 then radius else 0
 end
 
--- Whether the zone holds point as a tree query would find it: by its box alone where that is exact
 function ZoneShapes.holdsPoint(slot: number, point: Vector3): boolean
 	if treeExact[slot] then
 		local min, max = boundsOf(slot)
@@ -582,10 +557,9 @@ function ZoneShapes.rebuildTrees()
 		updateTree(dynamicTree, dynamicSlots)
 	end
 
-	-- staticTree doesn't go through updateTree: whether it rebuilds has to be known first, because a rebuild takes
-	-- every static slot, those in recentTree too, and frees the held slots. It refits only while each leaf has a zone
-	-- in it, and a failed refit rebuilds it like any other.
-	if staticTree.pendingUpdate == 'refit' and (#heldSlots > 0 or not LinearBVH.tryRefit(staticTree, leafBoxes)) then
+	if
+		staticTree.pendingUpdate == 'refit' and (#orphanLeafSlots > 0 or not LinearBVH.tryRefit(staticTree, leafBoxes))
+	then
 		requestRebuild(staticTree)
 	end
 	if staticTree.pendingUpdate == 'rebuild' then
@@ -593,10 +567,10 @@ function ZoneShapes.rebuildTrees()
 		recentCount = 0
 		requestRebuild(recentTree)
 		local freeZoneSlots = ZoneShapes.freeZoneSlots
-		for _, slot in heldSlots do
+		for _, slot in orphanLeafSlots do
 			table.insert(freeZoneSlots, slot)
 		end
-		table.clear(heldSlots)
+		table.clear(orphanLeafSlots)
 		LinearBVH.build(staticTree, zoneSlotIds, leafBoxes, dynamicSlots)
 		if staticTree.count >= RELEASE_SCRATCH_FROM then
 			LinearBVH.releaseScratch()
@@ -608,8 +582,7 @@ function ZoneShapes.rebuildTrees()
 		updateTree(recentTree, recentStaticSlots)
 	end
 
-	-- A slot goes stale only with a request to update its tree, so every tree that holds one was just updated. Entries
-	-- are removed one by one, which lets the table shrink again; table.clear would keep its largest size for good.
+	-- Removed one by one so the table can shrink again; table.clear would keep its largest size for good
 	if hasStale then
 		for slot, aligned in staleSlots do
 			treeExact[slot] = aligned

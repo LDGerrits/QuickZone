@@ -66,7 +66,6 @@ local buildBoxes = NO_BOXES
 local buildBuffer = EMPTY_BUFFER
 local buildCost = 0
 
--- 0 when infinite, else the cost goes inf/NaN and refit never asks for a rebuild
 local function halfArea(dx: number, dy: number, dz: number): number
 	local area = dx * dy + dy * dz + dz * dx
 	return if area < math.huge then area else 0
@@ -93,8 +92,6 @@ function LinearBVH.scratchSize(): number
 	return buffer.len(codesA)
 end
 
--- Frees the space builds sort in, which the next build allocates again. Worth it after a build that is large and
--- rare, like the static tree's.
 function LinearBVH.releaseScratch()
 	codesA, idsA, codesB, idsB = EMPTY_BUFFER, EMPTY_BUFFER, EMPTY_BUFFER, EMPTY_BUFFER
 	sortedCodes, sortedIds = codesA, idsA
@@ -220,7 +217,6 @@ end
 local function buildFlatTree(beginIndex: number, endIndex: number, offset: number): (number, Vector3, Vector3)
 	if beginIndex == endIndex then
 		local id = readu32(sortedIds, beginIndex * 4)
-		-- A build takes only slots that have a box
 		local boxMin, boxMax = boxOf(buildBoxes, id)
 		local min, max = boxMin :: Vector3, boxMax :: Vector3
 		local nextOffset = offset + NODE_SIZE
@@ -297,7 +293,6 @@ function LinearBVH.build(
 	local sceneMin, sceneMax = min - padding, max + padding
 	local scaleX, scaleY, scaleZ = getMortonScale(sceneMin, sceneMax)
 
-	-- A second pass over members, in the same order as the first, so no list of them is kept
 	local offset = 0
 	for id in members do
 		if skip and skip[id] then
@@ -336,7 +331,6 @@ function LinearBVH.tryRefit(tree: Types.Tree, boxes: Types.LeafBoxes): boolean
 	for offset = (tree.count - 1) * NODE_SIZE, 0, -NODE_SIZE do
 		local id = readu32(buf, offset + ID_OFFSET)
 		if id ~= 0 then
-			-- Like boxOf, inline: a leaf whose box is gone has no zone any more, which only a rebuild drops
 			local min, max = boxesMin[id], boxesMax[id]
 			if not min then
 				local center = centers[id]
@@ -412,7 +406,6 @@ function LinearBVH.queryPoint(tree: Types.Tree, point: Vector3, hits: { number }
 	return hitCount
 end
 
--- The first leaf, in tree order, whose box holds point and that accept takes; nil if none
 function LinearBVH.firstLeaf(tree: Types.Tree, point: Vector3, accept: (id: number, point: Vector3) -> boolean): number?
 	local buf = tree.buffer
 	local endOffset = tree.count * NODE_SIZE
