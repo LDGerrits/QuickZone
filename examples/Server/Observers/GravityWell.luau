@@ -27,11 +27,16 @@ gravityWellObserver:observe(function(player)
 
 	humanoid:ChangeState(Enum.HumanoidStateType.Physics)
 
-	local attachment = Instance.new('Attachment', hrp)
+	local attachment = Instance.new('Attachment')
+	attachment.Parent = hrp
 	local align = Instance.new('AlignPosition')
 	align.Attachment0 = attachment
-	local targetAttachment = gravityWell:FindFirstChild('CenterPoint') or Instance.new('Attachment', gravityWell)
-	targetAttachment.Name = 'CenterPoint'
+	local targetAttachment = gravityWell:FindFirstChild('CenterPoint')
+	if not targetAttachment then
+		targetAttachment = Instance.new('Attachment')
+		targetAttachment.Name = 'CenterPoint'
+		targetAttachment.Parent = gravityWell
+	end
 
 	align.Attachment1 = targetAttachment
 	align.MaxForce = 50000
