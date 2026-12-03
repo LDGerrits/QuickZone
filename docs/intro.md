@@ -48,40 +48,18 @@ QuickZone uses point-based detection. It checks if a specific point (e.g., the c
 
 ## Performance Benchmarks
 
-QuickZone was benchmarked against the most popular alternatives in two distinct scenarios: **Map Stress** (lots of zones) and **Entity Stress** (lots of moving parts).
+Milliseconds of CPU per frame with 500 moving entities.
 
-_Note: For the QuickZone benchmark, we used a frame budget of 1ms, the entities' update rate was set to 60Hz, and precision was 0.0._
+| Zones     | QuickZone | SimpleZone | ZonePlus |
+| --------- | --------- | ---------- | -------- |
+| 1,000     | **0.24**  | 1.11       | 17.7     |
+| 10,000    | **0.37**  | 12.2       | -        |
+| 1,000,000 | **1.08**  | -          | -        |
+| 4,000,000 | **2.45**  | -          | -        |
 
-### Test 1: High Zone Count
-*Scenario: 500 moving entities, 10,000 zones, recorded over 30 seconds.*
+A dash means the library can't handle that many zones: ZonePlus runs out of memory, and SimpleZone gets slower with every zone it has. QuickZone held 60 FPS in every row.
 
-This test highlights the fundamental flaw in traditional Zone-Centric libraries. Their cost grows with every zone added, so performance collapses as map complexity grows.
-
-| Metric | QuickZone | ZonePlus | SimpleZone | QuickBounds | Empty Script |
-| --- | --- | --- | --- | --- | --- |
-| FPS | 59.25 | 3.84 | 5.53 | 58.95 | 59.28 |
-| Events/s | 643 | 627 | 519 | 328 | 0 |
-| Memory Usage (MB) | 18.57 | 4230 | 99.79 | 17.62 | 0.65 |
-
-**The Result:** QuickZone maintained a perfect 60 FPS.
-* ZonePlus and SimpleZone imploded, dropping to 3-5 FPS, making the game unplayable.
-* ZonePlus consumed over 4 GB of memory, which would crash most mobile devices instantly.
-* The result is consistent with QuickZone's *O(N log Z)* scaling.
-* QuickZone vs. QuickBounds: Both libraries scaled well by maintaining ~60 FPS. However, QuickZone still maintained a slight FPS lead and, more importantly, delivered double the event throughput (643 vs 328) compared to QuickBounds.
-
-### Test 2: High Entity Count
-*Scenario: 2,000 moving entities, 100 zones, recorded over 30 seconds.*
-
-| Metric | QuickZone | ZonePlus | SimpleZone | QuickBounds | Empty Script |
-| --- | --- | --- | --- | --- | --- |
-| FPS | 42.37 | 29.88 | 37.23 | 41.31 | 42.73 |
-| Events/s | 2271 | 2482 | 2518 | 566 | 0 |
-| Memory Usage (MB) | 2.13 | 159 | 1.77 | 2.60 | 1.04 |
-
-**The Result:** QuickZone is the only library that maintained near-baseline FPS (-1% impact).
-* ZonePlus caused a 30% drop in framerate.
-* QuickZone handled the load with 98% less memory than ZonePlus.
-* QuickZone vs. QuickBounds: QuickZone averages ~1 FPS higher than QuickBounds. More importantly, QuickZone processed 4x the volume of events (2,271 vs 566).
+Measured in Roblox Studio with QuickZone 1.6.0-beta.1, SimpleZone and ZonePlus 3.2.0.
 
 ## Installation
 
@@ -90,15 +68,18 @@ Add the following to your wally.toml file:
 
 ```toml
 [dependencies]
-QuickZone = "ldgerrits/quickzone@1.6.0"
+QuickZone = "ldgerrits/quickzone@1.6.0-beta.1"
 ```
 
 ### NPM
 For roblox-ts projects, install the package as follows:
 
 ```Bash
-npm i @rbxts/quickzone
+npm i @rbxts/quickzone@1.6.0-beta.1
 ```
+
+### Creator Store
+Get the [QuickZone model](https://create.roblox.com/store/asset/96553484189609/QuickZone) and insert it from the Toolbox into ReplicatedStorage.
 
 ### Manual
 Download the latest .rbxm model file from the [Releases](https://github.com/LDGerrits/QuickZone/releases) tab and drag it into ReplicatedStorage.

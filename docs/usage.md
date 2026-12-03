@@ -6,7 +6,7 @@ sidebar_position: 2
 
 QuickZone is designed around a three-tier architecture: Zones (where), Groups (who), and Observers (how).
 
-![Priority](topology_quickzone.png)
+![Group-Observer-Zone topology](topology_quickzone.png)
 
 ```lua
 local QuickZone = require(game:GetService('ReplicatedStorage').QuickZone)
