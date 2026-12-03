@@ -93,6 +93,14 @@ local function isAxis(direction: Vector3): boolean
 	return magnitude == Vector3.xAxis or magnitude == Vector3.yAxis or magnitude == Vector3.zAxis
 end
 
+local function isAxisPermutation(right: Vector3, up: Vector3, back: Vector3): boolean
+	return isAxis(right)
+		and isAxis(up)
+		and isAxis(back)
+		and (vector.abs(right :: any) :: any + vector.abs(up :: any) :: any + vector.abs(back :: any) :: any)
+			== Vector3.one
+end
+
 local function changesOf(isDynamic: boolean): Types.ZoneChanges
 	return if isDynamic then dynamicChanges else staticChanges
 end
@@ -196,9 +204,7 @@ end
 
 local function isAxisAligned(slot: number): boolean
 	return shapeTypes[slot] == BLOCK_SHAPE_VALUE
-		and isAxis(shapeRights[slot])
-		and isAxis(shapeUps[slot])
-		and isAxis(shapeBacks[slot])
+		and isAxisPermutation(shapeRights[slot], shapeUps[slot], shapeBacks[slot])
 end
 
 local function deriveWorldShape(
@@ -268,7 +274,7 @@ local function deriveWorldShape(
 	end
 
 	treeExact[slot] = nil
-	staleSlots[slot] = shapeType == BLOCK_SHAPE_VALUE and (unrotated or (isAxis(right) and isAxis(up) and isAxis(back)))
+	staleSlots[slot] = shapeType == BLOCK_SHAPE_VALUE and (unrotated or isAxisPermutation(right, up, back))
 	hasStale = true
 
 	requestRefit(if isDynamic then dynamicTree elseif recentStaticSlots[slot] then recentTree else staticTree)

@@ -58,6 +58,7 @@ local ctx_linkedObservers: { [number]: true }
 local ctx_currentMemberships: { [number]: number }
 local ctx_checkingRate: number? = nil
 local ctx_checkingIndex = 0
+local ctx_checkingData: Types.EntityData? = nil
 
 local frameBudgetSeconds = Config.Scheduler.frameBudgetSeconds
 local autoSyncRate = Config.Scheduler.autoSyncRate
@@ -392,6 +393,7 @@ local function runTick(dt: number)
 					data.dynamicVersion = dynamicVersion
 					data.logicVersion = logicVersion
 					data.staticVersion = staticVersion
+					ctx_checkingData = data
 
 					local current = data.activeObserverMemberships
 					local soleObserverId = data.soleObserver
@@ -580,6 +582,11 @@ local function recoverFromError()
 	if ctx_checkingRate then
 		bucketLastProcessedIndex[ctx_checkingRate] = ctx_checkingIndex + 1
 		ctx_checkingRate = nil
+	end
+	if ctx_checkingData then
+		ctx_checkingData.logicVersion = UNCHECKED_VERSION
+		ctx_checkingData.clearRadius = 0
+		ctx_checkingData = nil
 	end
 end
 
