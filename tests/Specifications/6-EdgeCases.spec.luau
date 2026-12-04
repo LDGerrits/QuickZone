@@ -187,7 +187,8 @@ return function(Tiniest: Tiniest)
 		Test('Every shape agrees with the trees and observers on every point of a grid, faces included.', function()
 			-- Integer positions and half steps keep every coordinate exact, so faces are hit exactly
 			local center = Vector3.new(-29000, 64, -29000)
-			local turned = CFrame.fromMatrix(center, Vector3.new(0, 0, 1), Vector3.new(0, 1, 0), Vector3.new(-1, 0, 0))
+			local quarterTurn =
+				CFrame.fromMatrix(center, Vector3.new(0, 0, 1), Vector3.new(0, 1, 0), Vector3.new(-1, 0, 0))
 			local sizes = {
 				Block = Vector3.new(8, 4, 6),
 				Ball = Vector3.new(6, 6, 6),
@@ -198,7 +199,7 @@ return function(Tiniest: Tiniest)
 
 			local disagreements = {}
 			for _, shape in SHAPES do
-				for _, cframe in { CFrame.new(center), turned } do
+				for _, cframe in { CFrame.new(center), quarterTurn } do
 					for _, isDynamic in { false, true } do
 						withCleanup(function(track)
 							local zone = track(Zone.new({
@@ -221,9 +222,10 @@ return function(Tiniest: Tiniest)
 							)
 							QuickZone:update(1)
 
-							local label = `{shape} {if cframe == turned then 'turned' else 'unrotated'} {if isDynamic
-								then 'dynamic'
-								else 'static'}`
+							local label =
+								`{shape} {if cframe == quarterTurn then 'turned' else 'unrotated'} {if isDynamic
+									then 'dynamic'
+									else 'static'}`
 							for _, entity in entities do
 								local point = entity.Position
 								local inside = zone:isPointInside(point)
@@ -635,16 +637,16 @@ return function(Tiniest: Tiniest)
 				local part = track(Util.createPart({ Position = Vector3.new(-28000, 0, -27450) }))
 				local group = track(Group.new({ entities = { part } }))
 				QuickZone:setReference(part, { kind = 'Coin' })
-				local probe = setmetatable({ {} }, { __mode = 'v' })
+				local collectionProbe = setmetatable({ {} }, { __mode = 'v' })
 				local frames = 0
-				while probe[1] ~= nil and frames < 600 do
+				while collectionProbe[1] ~= nil and frames < 600 do
 					local _ = table.create(1e5, frames)
 					task.wait()
 					frames += 1
 				end
 				local reference = QuickZone:getReferenceOfEntity(part)
 
-				Expect(probe[1]).is(nil)
+				Expect(collectionProbe[1]).is(nil)
 				Expect(type(reference)).is('table')
 				Expect(group:getEntities()[1]).is(reference)
 			end)

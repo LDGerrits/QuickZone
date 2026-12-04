@@ -10,7 +10,7 @@ local References = {}
 References.entityToReference = (setmetatable({}, { __mode = 'k' }) :: any) :: { [Types.Entity]: any }
 References.referenceToEntity = (setmetatable({}, { __mode = 'v' }) :: any) :: { [any]: Types.Entity }
 
-References.linked = false
+References.everLinked = false
 
 local entityToReference = References.entityToReference
 local referenceToEntity = References.referenceToEntity
@@ -37,7 +37,7 @@ function References.link(entity: Types.Entity, reference: any?)
 	end
 	entityToReference[entity] = reference
 	if reference ~= nil then
-		References.linked = true
+		References.everLinked = true
 		referenceToEntity[reference] = entity
 	end
 end

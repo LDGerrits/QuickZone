@@ -436,7 +436,7 @@ local function runTick(dt: number)
 										then soleObserver.transitionedCallbacks
 										else soleObserver.enteredCallbacks,
 									soleObserverId,
-									References.linked and entityToReference[entity] or entity,
+									References.everLinked and entityToReference[entity] or entity,
 									zone,
 									entity,
 									soleObserver.safety,

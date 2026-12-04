@@ -2996,19 +2996,19 @@ return function(Tiniest: Tiniest)
 		end)
 
 		Test('Leaves no update rate behind once its last entity is removed.', function()
-			local rate = 37
+			local rateOfNoOtherTest = 37
 			local entity = { Position = place(8) }
 			local group = Group.new({ entities = { entity }, autoClean = false })
-			local observer = Observer.new({ groups = { group }, updateRate = rate, safety = false })
+			local observer = Observer.new({ groups = { group }, updateRate = rateOfNoOtherTest, safety = false })
 			QuickZone:update(1)
-			local hadBucket = Routing.buckets[rate] ~= nil
+			local hadBucket = Routing.buckets[rateOfNoOtherTest] ~= nil
 
 			group:remove(entity)
 			QuickZone:update(1)
 
 			Expect(hadBucket).is(true)
-			Expect(Routing.buckets[rate]).is(nil)
-			Expect(table.find(Routing.bucketList, rate)).is(nil)
+			Expect(Routing.buckets[rateOfNoOtherTest]).is(nil)
+			Expect(table.find(Routing.bucketList, rateOfNoOtherTest)).is(nil)
 
 			observer:destroy()
 			group:destroy()

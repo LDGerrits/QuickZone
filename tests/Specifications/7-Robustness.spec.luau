@@ -822,7 +822,7 @@ return function(Tiniest: Tiniest)
 						origin + Vector3.new(rng:NextNumber(0, 3000), rng:NextNumber(0, 100), rng:NextNumber(0, 3000))
 					)
 				end
-				local function timeQueries(): number
+				local function fastestQueryTime(): number
 					QuickZone:rebuild()
 					local best = math.huge
 					for _ = 1, 3 do
@@ -835,11 +835,11 @@ return function(Tiniest: Tiniest)
 					return best
 				end
 
-				local without = timeQueries()
+				local without = fastestQueryTime()
 				track(
 					Zone.new({ cframe = CFrame.new(origin - Vector3.new(0, 500, 0)), size = Vector3.new(INF, 10, INF) })
 				)
-				local with = timeQueries()
+				local with = fastestQueryTime()
 
 				local ratio = with / without
 				Expect(if ratio < 3 then 'about as fast' else string.format('%.1f times slower', ratio)).is(
@@ -1373,7 +1373,7 @@ return function(Tiniest: Tiniest)
 		Test("An observer an entity lost earlier in the tick doesn't take it from a lower-priority one.", function()
 			withCleanup(function(track)
 				local position = Vector3.new(-47300, 0, 41000)
-				local RATE = 37.25
+				local rateOfNoOtherTest = 37.25
 				local trigger = { Position = position + AWAY }
 				local entity = { Position = position + Vector3.new(100, 0, 0) }
 				local triggers = track(Group.new({ entities = { trigger }, autoClean = false }))
@@ -1385,7 +1385,7 @@ return function(Tiniest: Tiniest)
 						zones = { zone },
 						groups = { group },
 						priority = priority,
-						updateRate = RATE,
+						updateRate = rateOfNoOtherTest,
 						safety = false,
 					}))
 				end
@@ -1412,7 +1412,7 @@ return function(Tiniest: Tiniest)
 				QuickZone:update(1)
 				QuickZone:update(1)
 
-				Expect(Routing.buckets[RATE][1]).is(trigger)
+				Expect(Routing.buckets[rateOfNoOtherTest][1]).is(trigger)
 				Expect(table.concat(events, ' ')).is('')
 				Expect(lowObserver:getZoneOfEntity(entity) ~= nil).is_true()
 			end)
@@ -1436,20 +1436,20 @@ return function(Tiniest: Tiniest)
 
 		Test('Taking an entity out of its bucket twice leaves the other entities in it.', function()
 			withCleanup(function(track)
-				local RATE = 41.5
+				local rateOfNoOtherTest = 41.5
 				local position = Vector3.new(-45350, 0, 41000)
 				local first = { Position = position }
 				local second = { Position = position }
 				local group = track(Group.new({ entities = { first, second }, autoClean = false }))
 				local zone = track(Zone.new(cube(position)))
-				track(Observer.new({ zones = { zone }, groups = { group }, updateRate = RATE }))
+				track(Observer.new({ zones = { zone }, groups = { group }, updateRate = rateOfNoOtherTest }))
 				QuickZone:update(1)
 
 				local data = Entities.entityData[first]
 				Routing.leaveBucket(first, data)
 				Routing.leaveBucket(first, data)
 
-				local bucket = Routing.buckets[RATE]
+				local bucket = Routing.buckets[rateOfNoOtherTest]
 				Expect(data.bucketIndex).is(0)
 				Expect(#bucket).is(1)
 				Expect(bucket[1]).is(second)
@@ -1463,6 +1463,7 @@ return function(Tiniest: Tiniest)
 			'A zone made dynamic and rebuilt from a callback in the middle of a tick is found by later entities.',
 			function()
 				withCleanup(function(track)
+					local rateOfNoOtherTest = 38.75
 					local position = Vector3.new(-45400, 0, 41000)
 					local target = position + Vector3.new(100, 0, 0)
 					local a = { Position = position + AWAY }
@@ -1471,11 +1472,17 @@ return function(Tiniest: Tiniest)
 					local keepStatic = track(Zone.new(cube(position + Vector3.new(0, 500, 0))))
 					local trigger = track(Zone.new(cube(target)))
 					local group = track(Group.new({ entities = { a, b }, autoClean = false }))
-					local watcher =
-						track(Observer.new({ zones = { zone, keepStatic }, groups = { group }, updateRate = 37.25 }))
-					local switcher = track(
-						Observer.new({ zones = { trigger }, groups = { group }, updateRate = 37.25, safety = false })
-					)
+					local watcher = track(Observer.new({
+						zones = { zone, keepStatic },
+						groups = { group },
+						updateRate = rateOfNoOtherTest,
+					}))
+					local switcher = track(Observer.new({
+						zones = { trigger },
+						groups = { group },
+						updateRate = rateOfNoOtherTest,
+						safety = false,
+					}))
 					QuickZone:update(1)
 
 					switcher:onEnter(function()
@@ -1484,7 +1491,7 @@ return function(Tiniest: Tiniest)
 							QuickZone:rebuild()
 						end
 					end)
-					local bucket = Routing.buckets[37.25] :: { { Position: Vector3 } }
+					local bucket = Routing.buckets[rateOfNoOtherTest] :: { { Position: Vector3 } }
 					bucket[1].Position = target
 					bucket[2].Position = position
 					for _ = 1, 3 do
