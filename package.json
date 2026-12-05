@@ -22,8 +22,8 @@
 		"access": "public"
 	},
 	"devDependencies": {
-		"@rbxts/compiler-types": "^2.1.0-types.1",
-		"@rbxts/types": "^1.0.664",
-		"typescript": "^4.9.5"
+		"@rbxts/compiler-types": "^3.0.0-types.0",
+		"@rbxts/types": "^1.0.964",
+		"typescript": "^5.5.3"
 	}
 }
