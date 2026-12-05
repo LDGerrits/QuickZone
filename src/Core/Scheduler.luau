@@ -79,7 +79,7 @@ local bucketLastProcessedIndex = {} :: { [number]: number }
 local BUDGET_CHECK = 32
 local NOWHERE = Vector3.new(0 / 0, 0 / 0, 0 / 0)
 
-local UNCHECKED_VERSION = -1
+local UNCHECKED_VERSION = Config.UNCHECKED_VERSION
 
 local MAX_CLEAR_RADIUS = 32
 local CLEAR_AFTER_MOVE = 8

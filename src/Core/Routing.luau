@@ -2,6 +2,7 @@
 --!optimize 2
 --!strict
 
+local Config = require(script.Parent.Parent.Config)
 local Types = require(script.Parent.Parent.Types)
 local Entities = require(script.Parent.Entities)
 local Registry = require(script.Parent.Registry)
@@ -11,7 +12,7 @@ local observers = Registry.observers
 local entityData = Entities.entityData
 local groups = Registry.groups
 
-local UNCHECKED_VERSION = -1
+local UNCHECKED_VERSION = Config.UNCHECKED_VERSION
 
 local Routing = {}
 

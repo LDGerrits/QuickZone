@@ -215,11 +215,7 @@ end
 	@return () -> Group?
 ]=]
 function WorldQueries:iterGroups(): () -> Types.Group?
-	local nextGroup = Snapshot.keys(groups)
-	return function(): Types.Group?
-		local _, group = nextGroup()
-		return group
-	end
+	return Snapshot.values(groups)
 end
 
 --[=[
@@ -232,11 +228,7 @@ end
 	@return () -> Zone?
 ]=]
 function WorldQueries:iterZones(): () -> Types.Zone?
-	local nextZone = Snapshot.keys(zoneIdToZoneObj)
-	return function(): Types.Zone?
-		local _, zone = nextZone()
-		return zone
-	end
+	return Snapshot.values(zoneIdToZoneObj)
 end
 
 --[=[
@@ -269,11 +261,7 @@ end
 	@return () -> Observer?
 ]=]
 function WorldQueries:iterObservers(): () -> Types.Observer<any>?
-	local nextObserver = Snapshot.keys(observers)
-	return function(): Types.Observer<any>?
-		local _, observer = nextObserver()
-		return observer
-	end
+	return Snapshot.values(observers)
 end
 
 --[=[ 

@@ -11,6 +11,9 @@ Config.Strategy = {
 	PIVOT = 6,
 }
 
+-- A version no counter reaches, so an entity holding it is checked on the next update
+Config.UNCHECKED_VERSION = -1
+
 Config.Group = {
 	autoClean = true,
 }
