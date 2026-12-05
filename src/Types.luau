@@ -201,7 +201,6 @@ export type InternalZones = Zones & Destroyable & {
 	remove: (self: InternalZones, zone: Zone) -> (),
 }
 
--- The public signatures spell these options out so editor hovers show the fields rather than this name
 export type PartsConfig = { isDynamic: boolean?, metadata: any?, autoSync: boolean? }
 
 export type ZoneClass = {
