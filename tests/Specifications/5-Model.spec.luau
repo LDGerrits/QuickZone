@@ -1558,7 +1558,7 @@ local function describeLeaves(zones: { [any]: any }, point: Vector3): string
 	local parts = {}
 	for zone in zones do
 		local slot = zone.slot
-		local leaf = hitSlots[slot] == true and ZoneShapes.leafContainsPoint(slot, point)
+		local leaf = hitSlots[slot] == true and ZoneShapes.leafHitContains(slot, point)
 		table.insert(
 			parts,
 			`{describeZone(zone)} ({zone:getShape()}, dynamic {zone:isDynamic()}, slot {slot}, cframe {zone:getCFrame()}, size {zone:getSize()}): shape {zone:isPointInside(
@@ -1574,7 +1574,7 @@ local function describeLeaves(zones: { [any]: any }, point: Vector3): string
 			`other leaf at slot {slot} ({if zone then describeZone(zone) else 'no zone'}, attached to observer ids {table.concat(
 				Links.slotObservers[slot] or {},
 				','
-			)}): leaf {ZoneShapes.leafContainsPoint(slot, point)}`
+			)}): leaf {ZoneShapes.leafHitContains(slot, point)}`
 		)
 	end
 	return table.concat(parts, '; ')

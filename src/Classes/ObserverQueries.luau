@@ -14,7 +14,7 @@ local Zones = require(script.Parent.Zones)
 local isPlayer = References.isPlayer
 local checkZone = Checks.checkZone
 local leavesAtPoint = ZoneShapes.leavesAtPoint
-local leafContainsPoint = ZoneShapes.leafContainsPoint
+local leafHitContains = ZoneShapes.leafHitContains
 
 local slotObservers = Links.slotObservers
 local isAttached = Links.isAttached
@@ -80,7 +80,7 @@ function ObserverQueries.isPointInside(self: Types.InternalObserver, position: V
 	for i = 1, hitCount do
 		local hitId = queryHits[i]
 
-		if isAttached(hitId, observerId) and leafContainsPoint(hitId, position) then
+		if isAttached(hitId, observerId) and leafHitContains(hitId, position) then
 			return true
 		end
 	end

@@ -16,7 +16,7 @@ local isPlayer = References.isPlayer
 local entityOf = References.entityOf
 
 local leavesAtPoint = ZoneShapes.leavesAtPoint
-local leafContainsPoint = ZoneShapes.leafContainsPoint
+local leafHitContains = ZoneShapes.leafHitContains
 local containsPoint = ZoneShapes.containsPoint
 
 local zoneIdToZoneObj = Registry.zoneIdToZoneObj
@@ -130,7 +130,7 @@ function WorldQueries:getZonesAtPoint(position: Vector3): { Zone }
 	local hitCount = leavesAtPoint(position, queryHits)
 	for i = 1, hitCount do
 		local slot = queryHits[i]
-		if leafContainsPoint(slot, position) then
+		if leafHitContains(slot, position) then
 			local zone = zoneIdToZoneObj[zoneSlotIds[slot]]
 			if zone then
 				count += 1

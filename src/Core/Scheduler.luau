@@ -25,7 +25,7 @@ local exitMembership = Memberships.exit
 local isSubscribed = Memberships.isSubscribed
 
 local treeExact = ZoneShapes.treeExact
-local holdsPoint = ZoneShapes.holdsPoint
+local containsPointViaBounds = ZoneShapes.containsPointViaBounds
 local firstLeaf = LinearBVH.firstLeaf
 local zoneIdToZoneObj = Registry.zoneIdToZoneObj
 local zoneSlotIds = ZoneShapes.zoneSlotIds
@@ -160,7 +160,7 @@ local function stillHolds(zoneId: number, observerId: number, position: Vector3)
 		return false
 	end
 	local slot = zone.slot
-	return zoneSlotIds[slot] == zoneId and isAttachedTo(slot, observerId) and holdsPoint(slot, position)
+	return zoneSlotIds[slot] == zoneId and isAttachedTo(slot, observerId) and containsPointViaBounds(slot, position)
 end
 
 -- Whether zones changed around the entity's last check, or anywhere in its clear cube while it stays inside that
