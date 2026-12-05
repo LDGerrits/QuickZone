@@ -240,6 +240,17 @@ local function runTick(dt: number)
 		stampedLogic, stampedStatic, stampedDynamic = logicVersion, staticVersion, dynamicVersion
 	end
 
+	-- Every bucket earns its checks here, also one the frame budget keeps this update from reaching
+	if dt > 0 then
+		for _, rate in bucketList do
+			local totalEntities = #buckets[rate]
+			if totalEntities > 0 then
+				local credit = (bucketCredit[rate] or 1) + totalEntities * rate * dt
+				bucketCredit[rate] = math.min(credit, totalEntities * 2)
+			end
+		end
+	end
+
 	for _ = 1, numBuckets do
 		local rate = bucketList[nextBucketIndex]
 		nextBucketIndex = (nextBucketIndex % numBuckets) + 1
@@ -257,7 +268,7 @@ local function runTick(dt: number)
 		-- An update with no time passed still checks one, and leaves the credit alone
 		local workQuota = 1
 		if dt > 0 then
-			local credit = (bucketCredit[rate] or 1) + totalEntities * rate * dt
+			local credit = bucketCredit[rate]
 			workQuota = if credit >= totalEntities then totalEntities else math.floor(credit)
 			-- A bucket a whole pass behind drops the rest; an infinite rate does too
 			local rest = credit - workQuota

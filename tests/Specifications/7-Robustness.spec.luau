@@ -2187,6 +2187,38 @@ return function(Tiniest: Tiniest)
 			end
 		end)
 
+		Test('A frame budget that cuts updates short does not slow a bucket it skips below its rate.', function()
+			withCleanup(function(track)
+				local position = Vector3.new(-48750, 0, 41000)
+				local zone = track(Zone.new(cube(position + AWAY)))
+				local reads = {}
+				-- Two buckets, and a budget that only ever reaches one of them per update
+				for i, rate in { 9.5, 11.5 } do
+					reads[i] = 0
+					local entity: any = setmetatable({}, {
+						__index = function(_, key): any
+							if key == 'Position' then
+								reads[i] += 1
+								return position
+							end
+							return nil
+						end,
+					})
+					local group = track(Group.new({ entities = { entity }, autoClean = false }))
+					track(Observer.new({ zones = { zone }, groups = { group }, updateRate = rate, safety = false }))
+				end
+
+				QuickZone:setFrameBudget(1e-6)
+				reads[1], reads[2] = 0, 0
+				for _ = 1, 64 do
+					QuickZone:update(1 / 64)
+				end
+				QuickZone:setFrameBudget(1)
+
+				Expect(if reads[1] >= 9 and reads[2] >= 11 then 'kept' else `{reads[1]}, {reads[2]}`).is('kept')
+			end)
+		end)
+
 		Test('Auto-sync keeps its rate when updates fall a little short of the interval.', function()
 			withCleanup(function(track)
 				local position = Vector3.new(-48800, 0, 41000)
