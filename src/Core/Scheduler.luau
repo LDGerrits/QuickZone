@@ -73,6 +73,8 @@ local staticStamp, fullStamp = -1, -1
 local stampedLogic, stampedStatic, stampedDynamic = -2, -2, -2
 local nextBucketIndex = 1
 local bucketLastProcessedIndex = {} :: { [number]: number }
+-- Checks each bucket is owed. A new bucket starts at one, so it is checked on its first update
+local bucketCredit = {} :: { [number]: number }
 local BUDGET_CHECK = 32
 local NOWHERE = Vector3.new(0 / 0, 0 / 0, 0 / 0)
 
@@ -181,6 +183,7 @@ end
 
 local function dropBucketProgress(rate: number)
 	bucketLastProcessedIndex[rate] = nil
+	bucketCredit[rate] = nil
 end
 
 local function runTick(dt: number)
@@ -193,7 +196,9 @@ local function runTick(dt: number)
 		autoSyncTimer += dt
 
 		if autoSyncTimer >= syncInterval then
-			autoSyncTimer = 0
+			-- Keep the time past the interval, but don't catch up after a long frame
+			local rest = autoSyncTimer - syncInterval
+			autoSyncTimer = if rest < syncInterval then rest else 0
 
 			for slot, zone in autoSyncZones do
 				local reference = zone.reference
@@ -249,9 +254,15 @@ local function runTick(dt: number)
 			continue
 		end
 
-		-- At least one, also when an infinite rate and zero dt make the quota NaN
-		local rawQuota = math.ceil(totalEntities * rate * dt)
-		local workQuota = if rawQuota >= totalEntities then totalEntities elseif rawQuota >= 1 then rawQuota else 1
+		-- An update with no time passed still checks one, and leaves the credit alone
+		local workQuota = 1
+		if dt > 0 then
+			local credit = (bucketCredit[rate] or 1) + totalEntities * rate * dt
+			workQuota = if credit >= totalEntities then totalEntities else math.floor(credit)
+			-- A bucket a whole pass behind drops the rest; an infinite rate does too
+			local rest = credit - workQuota
+			bucketCredit[rate] = if rest < totalEntities then rest else 0
+		end
 
 		local processed = 0
 		local idx = bucketLastProcessedIndex[rate] or 1
