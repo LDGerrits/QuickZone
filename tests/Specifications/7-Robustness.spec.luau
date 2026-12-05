@@ -2082,6 +2082,23 @@ return function(Tiniest: Tiniest)
 	end)
 
 	Describe('Destroyed objects', function()
+		Test('A setter held from before an observer was destroyed still raises.', function()
+			local observer: any = Observer.new({ zones = {}, groups = {} })
+			local setters: { [string]: any } = {
+				setEnabled = observer.setEnabled,
+				setSafety = observer.setSafety,
+				setPriority = observer.setPriority,
+				setUpdateRate = observer.setUpdateRate,
+				setPrecision = observer.setPrecision,
+			}
+			observer:destroy()
+
+			for name, setter in setters do
+				local ok = pcall(setter, observer, 1)
+				Expect(`{name} {ok}`).is(`{name} false`)
+			end
+		end)
+
 		Test('Calling another method on a destroyed object says it was destroyed.', function()
 			local zone = Zone.new({ cframe = CFrame.new(-48600, 0, 41000), size = Vector3.one * 4 })
 			zone:destroy()

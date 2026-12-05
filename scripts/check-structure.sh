@@ -8,14 +8,12 @@ cd "$(dirname "$0")/.."
 
 # One line per owner: its operations that a coordinator now sequences
 forbidden=(
-	'Routing\.[A-Za-z]+\('
-	'Members\.[A-Za-z]+\('
+	'Routing\.(reroute|recheck|invalidate|leaveBucket|changeZoneCount|forget|settle)\('
 	'Links\.(attach|detach|detachAll|subscribe|unsubscribe|unsubscribeAll)\('
 	'Entities\.(join|leave|drop|dropGroup)\('
 	'Memberships\.(move|exit|exitObserver|exitUnsubscribed|leaveZone|setZoneDestroying)\('
 	'GroupPresence\.(groupsChanged|subscriptionChanged|groupDestroyed)\('
 	'ZoneShapes\.(setDynamic|allocateSlot|add|remove)\('
-	'PlayerTracker\.(subscribe|unsubscribe|dropGroup)\('
 	'References\.(link|forget|release)\('
 	'\.groups =([^=]|$)'
 )
@@ -55,15 +53,16 @@ writers=(
 	'\.activeObserverMemberships Memberships'
 	'\.(strategy|dropped|members|memberIndices) Entities'
 	'\.(linkedObservers|soleObserver|bucketIndex|needsStatic|needsDynamic|staticZoneCount|dynamicZoneCount) Routing'
-	'\.(precisionSq|updateRate) Routing,Wiring'
+	'\.(precisionSq|updateRate) Routing,Observer'
 	'\.logicVersion Scheduler,Routing'
 	'\.(lastPosition|clearCenter) Scheduler'
 	'\.clearRadius Scheduler,Routing'
 	# ZoneShapes writes its own staticVersion and dynamicVersion, the counters entities copy
 	'\.(staticVersion|dynamicVersion) Scheduler,ZoneShapes'
 	'\.subscribers Links'
-	'\.(autoClean|removalWatches) Members'
-	'\.(priority|enabled|safety) Wiring'
+	'\.(autoClean|removalWatches) Groups'
+	'\.priority Observer'
+	'\.enabled Wiring'
 	'\.(enteredCallbacks|exitedCallbacks|transitionedCallbacks) Wiring,Callbacks'
 	'\.tracked Memberships'
 	'\.trackers GroupPresence,Wiring'

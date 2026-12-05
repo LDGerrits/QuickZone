@@ -10,7 +10,7 @@
 
 local Types = require(script.Types)
 local Entities = require(script.Core.Entities)
-local PlayerTracker = require(script.Core.PlayerTracker)
+local Groups = require(script.Core.Groups)
 local References = require(script.Core.References)
 local Registry = require(script.Core.Registry)
 local Scheduler = require(script.Core.Scheduler)
@@ -229,7 +229,7 @@ function QuickZone:removeEntity(entity: any): QuickZone
 	local asked = {} :: { [any]: true }
 
 	if isPlayer(entity) then
-		for _, group in PlayerTracker.groupsOf(entity) do
+		for _, group in Groups.ofPlayer(entity) do
 			asked[group] = true
 			group:remove(entity)
 		end
