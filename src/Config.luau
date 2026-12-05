@@ -11,6 +11,8 @@ Config.Strategy = {
 	PIVOT = 6,
 }
 
+Config.UNCHECKED_VERSION = -1
+
 Config.Group = {
 	autoClean = true,
 }

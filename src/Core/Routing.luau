@@ -1,6 +1,7 @@
 --!native
 --!strict
 
+local Config = require(script.Parent.Parent.Config)
 local Types = require(script.Parent.Parent.Types)
 local Entities = require(script.Parent.Entities)
 local Registry = require(script.Parent.Registry)
@@ -10,7 +11,7 @@ local observers = Registry.observers
 local entityData = Entities.entityData
 local groups = Registry.groups
 
-local UNCHECKED_VERSION = -1
+local UNCHECKED_VERSION = Config.UNCHECKED_VERSION
 
 local Routing = {}
 
@@ -40,11 +41,16 @@ function Routing.reroute(entity: Types.Entity)
 	dirtyTopology[entity] = true
 end
 
+function Routing.forceCheck(data: Types.EntityData)
+	data.logicVersion = UNCHECKED_VERSION
+	data.clearRadius = 0
+end
+
 function Routing.recheck(entity: Types.Entity)
 	Routing.reroute(entity)
 	local data = entityData[entity]
 	if data then
-		data.logicVersion = UNCHECKED_VERSION
+		Routing.forceCheck(data)
 	end
 end
 

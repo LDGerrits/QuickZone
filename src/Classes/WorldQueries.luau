@@ -2,7 +2,7 @@
 
 local Types = require(script.Parent.Parent.Types)
 local Entities = require(script.Parent.Parent.Core.Entities)
-local PlayerTracker = require(script.Parent.Parent.Core.PlayerTracker)
+local Groups = require(script.Parent.Parent.Core.Groups)
 local References = require(script.Parent.Parent.Core.References)
 local Registry = require(script.Parent.Parent.Core.Registry)
 local ZoneShapes = require(script.Parent.Parent.Core.ZoneShapes)
@@ -16,7 +16,7 @@ local isPlayer = References.isPlayer
 local entityOf = References.entityOf
 
 local leavesAtPoint = ZoneShapes.leavesAtPoint
-local leafContainsPoint = ZoneShapes.leafContainsPoint
+local leafHitContains = ZoneShapes.leafHitContains
 local containsPoint = ZoneShapes.containsPoint
 
 local zoneIdToZoneObj = Registry.zoneIdToZoneObj
@@ -130,7 +130,7 @@ function WorldQueries:getZonesAtPoint(position: Vector3): { Zone }
 	local hitCount = leavesAtPoint(position, queryHits)
 	for i = 1, hitCount do
 		local slot = queryHits[i]
-		if leafContainsPoint(slot, position) then
+		if leafHitContains(slot, position) then
 			local zone = zoneIdToZoneObj[zoneSlotIds[slot]]
 			if zone then
 				count += 1
@@ -188,7 +188,7 @@ function WorldQueries:getGroupsOfEntity(entity: any): { Types.Group }
 	entity = entityOf(entity)
 	local groupIds = Entities.groupsOf(entity)
 	if not groupIds then
-		return if isPlayer(entity) then PlayerTracker.groupsOf(entity) :: { Types.Group } else {}
+		return if isPlayer(entity) then Groups.ofPlayer(entity) :: { Types.Group } else {}
 	end
 
 	local results: { Types.Group } = {}
@@ -215,11 +215,7 @@ end
 	@return () -> Group?
 ]=]
 function WorldQueries:iterGroups(): () -> Types.Group?
-	local nextGroup = Snapshot.keys(groups)
-	return function(): Types.Group?
-		local _, group = nextGroup()
-		return group
-	end
+	return Snapshot.values(groups)
 end
 
 --[=[
@@ -232,11 +228,7 @@ end
 	@return () -> Zone?
 ]=]
 function WorldQueries:iterZones(): () -> Types.Zone?
-	local nextZone = Snapshot.keys(zoneIdToZoneObj)
-	return function(): Types.Zone?
-		local _, zone = nextZone()
-		return zone
-	end
+	return Snapshot.values(zoneIdToZoneObj)
 end
 
 --[=[
@@ -269,11 +261,7 @@ end
 	@return () -> Observer?
 ]=]
 function WorldQueries:iterObservers(): () -> Types.Observer<any>?
-	local nextObserver = Snapshot.keys(observers)
-	return function(): Types.Observer<any>?
-		local _, observer = nextObserver()
-		return observer
-	end
+	return Snapshot.values(observers)
 end
 
 --[=[ 
@@ -291,7 +279,7 @@ function WorldQueries:iterGroupsOfEntity(entity: any): () -> Types.Group?
 
 	local groupIds = Entities.groupsOf(entity)
 	if not groupIds then
-		local list = if isPlayer(entity) then PlayerTracker.groupsOf(entity) else {}
+		local list = if isPlayer(entity) then Groups.ofPlayer(entity) else {}
 		local i = 0
 		return function(): Types.Group?
 			while true do

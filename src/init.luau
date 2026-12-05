@@ -8,44 +8,23 @@
 	Maintain 60 FPS with 1M+ zones.
 ]=]
 
-local RunService = game:GetService('RunService')
-
 local Types = require(script.Types)
-local Config = require(script.Config)
 local Entities = require(script.Core.Entities)
-local Links = require(script.Core.Links)
-local PlayerTracker = require(script.Core.PlayerTracker)
+local Groups = require(script.Core.Groups)
 local References = require(script.Core.References)
 local Registry = require(script.Core.Registry)
 local Scheduler = require(script.Core.Scheduler)
 local ZoneShapes = require(script.Core.ZoneShapes)
 local Log = require(script.Utils.Log)
+local Visualizer = require(script.Visualizer)
 local WorldQueries = require(script.Classes.WorldQueries)
 
 local isPlayer = References.isPlayer
 
 local entityOf = References.entityOf
 
-local slotObservers = Links.slotObservers
-local zoneIdToZoneObj = Registry.zoneIdToZoneObj
-local zoneSlotIds = ZoneShapes.zoneSlotIds
 local groups = Registry.groups
 local entityToReference = References.entityToReference
-
-local shapeTypes = ZoneShapes.shapeTypes
-local shapeFilledHalfSizes = ZoneShapes.shapeFilledHalfSizes
-local dynamicSlots = ZoneShapes.dynamicSlots
-
-local debugConnection: RBXScriptConnection?
-local debugFolder: Folder?
-
-type DebugVisual = {
-	adornment: any,
-	shape: Types.ShapeType,
-	zone: Types.InternalZone,
-}
-
-local debugVisuals = {} :: { [number]: DebugVisual }
 
 export type QuickZone = Types.QuickZone
 export type Zone = Types.Zone
@@ -250,7 +229,7 @@ function QuickZone:removeEntity(entity: any): QuickZone
 	local asked = {} :: { [any]: true }
 
 	if isPlayer(entity) then
-		for _, group in PlayerTracker.groupsOf(entity) do
+		for _, group in Groups.ofPlayer(entity) do
 			asked[group] = true
 			group:remove(entity)
 		end
@@ -291,93 +270,7 @@ end
 	@return QuickZone
 ]=]
 function QuickZone:visualize(enabled: boolean): QuickZone
-	if debugConnection then
-		debugConnection:Disconnect()
-		debugConnection = nil
-	end
-	if debugFolder then
-		debugFolder:Destroy()
-		debugFolder = nil
-	end
-	table.clear(debugVisuals)
-
-	if not enabled then
-		return self
-	end
-
-	local newDebugFolder = Instance.new('Folder')
-	newDebugFolder.Name = 'QuickZone_Debug_Visuals'
-	newDebugFolder.Parent = workspace
-	debugFolder = newDebugFolder
-
-	local function getOrCreateVisual(slot: number): DebugVisual
-		local zone = zoneIdToZoneObj[zoneSlotIds[slot]]
-		local shape: Types.ShapeType = zone:getShape()
-
-		local visual = debugVisuals[slot]
-		if visual then
-			if visual.shape == shape and visual.zone == zone then
-				return visual
-			end
-			visual.adornment:Destroy()
-		end
-
-		local className = if shape == 'Ball'
-			then 'SphereHandleAdornment'
-			elseif shape == 'Cylinder' then 'CylinderHandleAdornment'
-			else 'BoxHandleAdornment'
-		local adornment: any = Instance.new(className :: any)
-		adornment.Name = 'Zone_' .. zone:getId()
-		adornment.Adornee = workspace.Terrain
-		adornment.Transparency = Config.Debug.transparency
-		adornment.AlwaysOnTop = true
-		adornment.ZIndex = 1
-		adornment.Parent = debugFolder
-		local newVisual: DebugVisual = { adornment = adornment, shape = shape, zone = zone }
-		debugVisuals[slot] = newVisual
-		return newVisual
-	end
-
-	local loopEvent: RBXScriptSignal<number> = RunService:IsClient() and RunService.PreRender or RunService.Heartbeat
-
-	debugConnection = loopEvent:Connect(function()
-		for slot in shapeTypes do
-			local cframe = ZoneShapes.cframeOf(slot)
-			local visual = getOrCreateVisual(slot)
-			local box = visual.adornment
-			local halfSize = shapeFilledHalfSizes[slot]
-			local size = halfSize * 2
-
-			local isActive = slotObservers[slot] ~= nil
-			local color
-			if dynamicSlots[slot] then
-				color = isActive and Config.Debug.dynamicActive or Config.Debug.dynamicInactive
-			else
-				color = isActive and Config.Debug.staticActive or Config.Debug.staticInactive
-			end
-
-			if visual.shape == 'Ball' then
-				box.Radius = halfSize.X
-				box.CFrame = cframe
-			elseif visual.shape == 'Cylinder' then
-				box.Radius = halfSize.Y
-				box.Height = size.X
-				box.CFrame = cframe * CFrame.Angles(0, math.rad(90), 0)
-			else
-				box.Size = size
-				box.CFrame = cframe
-			end
-			box.Color3 = color
-		end
-
-		for id, box in debugVisuals do
-			if not shapeTypes[id] then
-				box.adornment:Destroy()
-				debugVisuals[id] = nil
-			end
-		end
-	end)
-
+	Visualizer.setEnabled(enabled)
 	return self
 end
 

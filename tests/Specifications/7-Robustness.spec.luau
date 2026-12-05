@@ -176,6 +176,164 @@ return function(Tiniest: Tiniest)
 			end
 		)
 
+		Test('A listener that changes the entity during an event decides what later listeners get.', function()
+			for _, groupObservers in { 'one observer', 'two observers' } do
+				for _, case in { 'remove on enter', 'remove on transition', 'destroy zone on transition' } do
+					withCleanup(function(track)
+						local position = Vector3.new(-41150, 0, 41000)
+						local target = position + Vector3.new(100, 0, 0)
+						local entity = { Position = position + AWAY }
+						local zoneA = track(Zone.new(cube(position)))
+						local zoneB = track(Zone.new(cube(target)))
+						local zoneC = track(Zone.new(cube(target)))
+						local group = track(Group.new({ entities = { entity }, autoClean = false }))
+						local observer =
+							track(Observer.new({ zones = { zoneA, zoneB, zoneC }, groups = { group }, safety = false }))
+						if groupObservers == 'two observers' then
+							local far = track(Zone.new(cube(position - AWAY)))
+							track(Observer.new({ zones = { far }, groups = { group }, safety = false }))
+						end
+
+						local acting = if case == 'remove on enter' then 'enter' else 'transition'
+						local changed: Types.Zone? = nil
+						local events = {}
+						local function record(event: string, zone: any)
+							local which = if zone == zoneA then 'A' elseif zone == changed then 'first' else 'other'
+							table.insert(events, `{event} {which}`)
+						end
+						local function listen(event: string)
+							local function connect(callback: Types.ObserverCallback)
+								if event == 'enter' then
+									observer:onEnter(callback)
+								else
+									observer:onTransition(callback)
+								end
+							end
+							connect(function(_, zone: any)
+								local fromA = zone == zoneA
+								local acts = event == acting and not changed and fromA == (case == 'remove on enter')
+								if acts then
+									changed = zone
+								end
+								record(event, zone)
+								if not acts then
+									return
+								end
+								if case == 'destroy zone on transition' then
+									zone:destroy()
+								else
+									group:remove(entity)
+								end
+							end)
+							connect(function(_, zone)
+								record(`later {event}`, zone)
+							end)
+						end
+						listen('enter')
+						listen('transition')
+						observer:onExit(function(_, zone)
+							record('exit', zone)
+						end)
+
+						entity.Position = position
+						QuickZone:update(1)
+						if case ~= 'remove on enter' then
+							entity.Position = target
+							QuickZone:update(1)
+							QuickZone:update(1)
+						end
+
+						local expected = if case == 'remove on enter'
+							then 'enter A, exit A'
+							elseif
+								case == 'remove on transition'
+							then 'enter A, later enter A, transition first, exit first'
+							else 'enter A, later enter A, transition first, transition other, later transition other'
+						Expect(`{case}, {groupObservers}: {table.concat(events, ', ')}`).is(
+							`{case}, {groupObservers}: {expected}`
+						)
+					end)
+				end
+			end
+		end)
+
+		Test('A cleanup returned after its entry has ended runs at once, and leaves the newer one in place.', function()
+			for _, method in { 'observe', 'observeGroup' } do
+				for _, ending in { 'exit', 'disconnect' } do
+					withCleanup(function(track)
+						local position = Vector3.new(-41175, 0, 41000)
+						local entity = { Position = position + AWAY }
+						local zone = track(Zone.new(cube(position)))
+						local group = track(Group.new({ entities = { entity }, autoClean = false }))
+						local observer: any = track(Observer.new({ zones = { zone }, groups = { group } }))
+						local events = {}
+						local held: thread? = nil
+						local entries = 0
+						local disconnect = observer[method](observer, function()
+							entries += 1
+							local entry = entries
+							if entry == 1 then
+								held = coroutine.running()
+								coroutine.yield()
+							end
+							return function()
+								table.insert(events, `cleanup {entry}`)
+							end
+						end)
+						local function moveTo(target: Vector3)
+							entity.Position = target
+							QuickZone:update(1)
+						end
+
+						moveTo(position)
+						if ending == 'exit' then
+							moveTo(position + AWAY)
+							moveTo(position)
+						else
+							disconnect()
+						end
+						table.insert(events, 'resume')
+						task.spawn(held :: thread)
+						table.insert(events, 'leave')
+						moveTo(position + AWAY)
+
+						local expected = if ending == 'exit'
+							then 'resume, cleanup 1, leave, cleanup 2'
+							else 'resume, cleanup 1, leave'
+						Expect(`{method}, {ending}: {table.concat(events, ', ')}`).is(`{method}, {ending}: {expected}`)
+					end)
+				end
+			end
+		end)
+
+		Test('A group cleanup that disconnects finishes before the next cleanup runs.', function()
+			withCleanup(function(track)
+				local position = Vector3.new(-41180, 0, 41000)
+				local entity = { Position = position }
+				local zone = track(Zone.new(cube(position)))
+				local first = track(Group.new({ entities = { entity }, autoClean = false }))
+				local second = track(Group.new({ entities = { entity }, autoClean = false }))
+				local observer = track(Observer.new({ zones = { zone }, groups = { first, second } }))
+				local events = {}
+				local cleanups = 0
+				local disconnect: () -> ()
+				disconnect = observer:observeGroup(function()
+					return function()
+						cleanups += 1
+						local cleanup = cleanups
+						table.insert(events, `start {cleanup}`)
+						disconnect()
+						table.insert(events, `end {cleanup}`)
+					end
+				end)
+				QuickZone:update(1)
+
+				disconnect()
+
+				Expect(table.concat(events, ', ')).is('start 1, end 1, start 2, end 2')
+			end)
+		end)
+
 		Test('Callbacks connected while an event fires get the next event, not that one.', function()
 			withCleanup(function(track)
 				local position = Vector3.new(-41200, 0, 41000)
@@ -2000,6 +2158,22 @@ return function(Tiniest: Tiniest)
 	end)
 
 	Describe('Destroyed objects', function()
+		Test('A setter held from before an observer was destroyed still raises.', function()
+			local observer: any = Observer.new({ zones = {}, groups = {} })
+			local setters: { [string]: any } = {
+				setEnabled = observer.setEnabled,
+				setSafety = observer.setSafety,
+				setPriority = observer.setPriority,
+				setUpdateRate = observer.setUpdateRate,
+				setPrecision = observer.setPrecision,
+			}
+			observer:destroy()
+
+			for name, setter in setters do
+				Expect(`{name} {refuses('as the object was destroyed', setter, observer, 1)}`).is(`{name} true`)
+			end
+		end)
+
 		Test('Calling another method on a destroyed object says it was destroyed.', function()
 			local zone = Zone.new({ cframe = CFrame.new(-48600, 0, 41000), size = Vector3.one * 4 })
 			zone:destroy()

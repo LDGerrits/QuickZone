@@ -80,6 +80,17 @@ function Memberships.move(observerId: number, entity: Types.Entity, data: Types.
 		removeOccupant(oldZoneId)
 	end
 	addOccupant(zoneId)
+
+	local reference = References.everLinked and entityToReference[entity] or entity
+	fire(
+		if oldZoneId then observer.transitionedCallbacks else observer.enteredCallbacks,
+		observerId,
+		reference,
+		zoneIdToZoneObj[zoneId],
+		entity,
+		observer.safety,
+		zoneId
+	)
 end
 
 function Memberships.exit(observerId: number, entity: Types.Entity, data: Types.EntityData)
@@ -109,7 +120,7 @@ local function otherZoneOf(observerId: number, data: Types.EntityData): number?
 	local hitCount = ZoneShapes.leavesAtPoint(position, leafHits)
 	for i = 1, hitCount do
 		local slot = leafHits[i]
-		if canMoveInto(slot, observerId) and ZoneShapes.leafContainsPoint(slot, position) then
+		if canMoveInto(slot, observerId) and ZoneShapes.leafHitContains(slot, position) then
 			return zoneSlotIds[slot]
 		end
 	end
@@ -140,16 +151,6 @@ local function leaveDestroyedZone(observer: Types.InternalObserver, zoneId: numb
 		local otherId = otherZoneOf(observerId, data)
 		if otherId then
 			Memberships.move(observerId, entity, data, otherId)
-			local reference = entityToReference[entity] or entity
-			fire(
-				observer.transitionedCallbacks,
-				observerId,
-				reference,
-				zoneIdToZoneObj[otherId],
-				entity,
-				observer.safety,
-				otherId
-			)
 		else
 			Memberships.exit(observerId, entity, data)
 		end

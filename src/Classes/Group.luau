@@ -30,6 +30,12 @@ Group.__index = Group
 
 local ManagedGroup: any
 
+local function newManaged(): any
+	local group = Group.new({ autoClean = false })
+	setmetatable(group :: any, ManagedGroup)
+	return group
+end
+
 --[=[ 
 	Creates a generic Group. 
 	Groups manage collections of Entities (any instance with a position in the world like BaseParts, Models, Attachments, etc.) that Observers should track.
@@ -89,8 +95,7 @@ end
 	@return Group
 ]=]
 function Group.fromTag(tag: string): Types.Group<Types.Entity>
-	local group = Group.new({ autoClean = false }) :: Types.InternalGroup<Types.Entity>
-	setmetatable(group :: any, ManagedGroup)
+	local group = newManaged() :: Types.InternalGroup<Types.Entity>
 
 	local id = group.id
 	local stopWatch = TagWatcher.watch(tag, function(instance)
@@ -123,8 +128,7 @@ end
 	@return Group
 ]=]
 function Group.players(): Types.Group<Player>
-	local group = Group.new({ autoClean = false }) :: Types.InternalGroup<Player>
-	setmetatable(group :: any, ManagedGroup)
+	local group = newManaged() :: Types.InternalGroup<Player>
 
 	local conn = Players.PlayerAdded:Connect(function(player)
 		Groups.add(group.id, player)
@@ -161,8 +165,7 @@ function Group.localPlayer(): Types.Group<Player>
 		Log.fatal('Group.localPlayer() can only be called on the Client.', nil)
 	end
 
-	local group = Group.new({ autoClean = false }) :: Types.InternalGroup<Player>
-	setmetatable(group :: any, ManagedGroup)
+	local group = newManaged() :: Types.InternalGroup<Player>
 
 	Groups.add(group.id, Players.LocalPlayer)
 

@@ -61,6 +61,46 @@ local function groupEvent(
 	return GroupPresence.track(self, if onArrive then fire else ignore, if onArrive then ignore else fire)
 end
 
+local function cleanupStore()
+	local cleanups = {} :: { [any]: () -> () }
+	local generations = {} :: { [any]: number }
+	local nextGeneration = 0
+	local store = {}
+
+	function store.enter(key: any): number
+		nextGeneration += 1
+		generations[key] = nextGeneration
+		return nextGeneration
+	end
+
+	function store.keepOrRun(key: any, generation: number, cleanup: (() -> ())?)
+		if type(cleanup) == 'function' then
+			if generations[key] == generation then
+				cleanups[key] = cleanup
+			else
+				cleanup()
+			end
+		end
+	end
+
+	function store.exit(key: any): (() -> ())?
+		generations[key] = nil
+		local cleanup = cleanups[key]
+		cleanups[key] = nil
+		return cleanup
+	end
+
+	function store.close()
+		table.clear(generations)
+		for key, cleanup in cleanups do
+			cleanups[key] = nil
+			task.spawn(cleanup)
+		end
+	end
+
+	return store
+end
+
 local ObserverEvents = {}
 
 --[=[ 
@@ -91,35 +131,16 @@ function ObserverEvents.observe(
 	callback: (any, Types.Zone, Types.Entity) -> ...(() -> ())?
 ): () -> ()
 	checkCallback(callback)
-	local cleanups = {} :: { [Types.Entity]: () -> () }
-	local activeIds = {} :: { [Types.Entity]: number }
-	local nextGeneration = 0
+	local store = cleanupStore()
 
 	local cleanupEnter = self:onEnter(function(reference, zone, entity: any)
-		nextGeneration += 1
-		local generation = nextGeneration
-		activeIds[entity] = generation
-
-		local cleanup = callback(reference, zone, entity)
-
-		if activeIds[entity] ~= generation then
-			if type(cleanup) == 'function' then
-				cleanup()
-			end
-			return
-		end
-
-		if type(cleanup) == 'function' then
-			cleanups[entity] = cleanup
-		end
+		local generation = store.enter(entity)
+		store.keepOrRun(entity, generation, callback(reference, zone, entity))
 	end)
 
 	local cleanupExit = self:onExit(function(_, _, entity: any)
-		activeIds[entity] = nil
-
-		local cleanup = cleanups[entity]
+		local cleanup = store.exit(entity)
 		if cleanup then
-			cleanups[entity] = nil
 			cleanup()
 		end
 	end)
@@ -127,13 +148,7 @@ function ObserverEvents.observe(
 	local function disconnect()
 		cleanupEnter()
 		cleanupExit()
-
-		table.clear(activeIds)
-
-		for entity, cleanup in cleanups do
-			cleanups[entity] = nil
-			task.spawn(cleanup)
-		end
+		store.close()
 	end
 
 	local disconnectDestroy = self:onDestroy(disconnect)
@@ -345,43 +360,28 @@ function ObserverEvents.observeGroup(
 ): () -> ()
 	checkCallback(callback)
 	local observerId = self.id
-	local cleanups = {} :: { [number]: () -> () }
-	local generations = {} :: { [number]: number }
-	local disconnected = false
+	local store = cleanupStore()
 
 	local disconnectTracker = GroupPresence.track(self, function(groupId, group, zone, entity)
-		local generation = (generations[groupId] or 0) + 1
-		generations[groupId] = generation
+		local generation = store.enter(groupId)
 		Callbacks.call(function()
-			local cleanup = callback(group, zone, entity)
-			if type(cleanup) ~= 'function' then
-				return
-			end
-			if disconnected or generations[groupId] ~= generation then
-				cleanup()
-			else
-				cleanups[groupId] = cleanup
-			end
+			store.keepOrRun(groupId, generation, callback(group, zone, entity))
 		end, isSafe(observerId))
 	end, function(groupId)
-		generations[groupId] = (generations[groupId] or 0) + 1
-		local cleanup = cleanups[groupId]
+		local cleanup = store.exit(groupId)
 		if cleanup then
-			cleanups[groupId] = nil
 			Callbacks.call(cleanup, isSafe(observerId))
 		end
 	end)
 
+	local disconnected = false
 	return function()
 		if disconnected then
 			return
 		end
 		disconnected = true
 		disconnectTracker()
-		for groupId, cleanup in cleanups do
-			cleanups[groupId] = nil
-			task.spawn(cleanup)
-		end
+		store.close()
 	end
 end
 

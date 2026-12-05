@@ -531,7 +531,7 @@ function ZoneShapes.clearRadius(point: Vector3, maxRadius: number, useStatic: bo
 	return if radius > 0 then radius else 0
 end
 
-function ZoneShapes.holdsPoint(slot: number, point: Vector3): boolean
+function ZoneShapes.containsPointFast(slot: number, point: Vector3): boolean
 	if treeExact[slot] then
 		local min, max = boundsOf(slot)
 		return vector.max(min :: any, point :: any) :: any == point
@@ -540,7 +540,7 @@ function ZoneShapes.holdsPoint(slot: number, point: Vector3): boolean
 	return ZoneShapes.containsPoint(slot, point)
 end
 
-function ZoneShapes.leafContainsPoint(slot: number, point: Vector3): boolean
+function ZoneShapes.leafHitContains(slot: number, point: Vector3): boolean
 	return treeExact[slot] == true or ZoneShapes.containsPoint(slot, point)
 end
 

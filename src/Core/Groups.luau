@@ -1,28 +1,317 @@
 --!strict
 
+local Players = game:GetService('Players')
+
 local Types = require(script.Parent.Parent.Types)
 local Entities = require(script.Parent.Entities)
 local GroupPresence = require(script.Parent.GroupPresence)
-local Members = require(script.Parent.Members)
-local PlayerTracker = require(script.Parent.PlayerTracker)
+local Memberships = require(script.Parent.Memberships)
 local References = require(script.Parent.References)
 local Registry = require(script.Parent.Registry)
+local Routing = require(script.Parent.Routing)
+local Destroyed = require(script.Parent.Parent.Utils.Destroyed)
+local Log = require(script.Parent.Parent.Utils.Log)
 
+type Tracked = {
+	groupIds: { [number]: true },
+	character: Model?,
+	hrp: BasePart?,
+	stop: () -> (),
+}
+
+local tracked = {} :: { [Player]: Tracked }
+-- Parent is still Players while PlayerRemoving runs
+local leaving = (setmetatable({}, { __mode = 'k' }) :: any) :: { [Player]: true }
+
+local groups = Registry.groups
 local isPlayer = References.isPlayer
 
 local Groups = {}
 
-local isDestroyed = Members.isGroupDestroyed
+local function isDestroyed(groupId: number): boolean
+	local group = groups[groupId]
+	return group == nil or Destroyed.isDestroyed(group)
+end
+
+local function unwatchAll(group: Types.InternalGroup)
+	for _, conn in group.removalWatches do
+		conn:Disconnect()
+	end
+	table.clear(group.removalWatches)
+end
+
+local function removeEntity(groupId: number, entity: Types.Entity)
+	if not Entities.isIn(entity, groupId) then
+		return
+	end
+
+	local group = groups[groupId]
+	local watches = group and group.removalWatches
+	local watch = watches and watches[entity :: any]
+	if watch then
+		watch:Disconnect()
+		watches[entity :: any] = nil
+	end
+
+	local data = Entities.entityData[entity] :: Types.EntityData
+	Entities.leave(entity, groupId)
+
+	Routing.recheck(entity)
+
+	Memberships.exitUnsubscribed(entity, data)
+	GroupPresence.groupsChanged(entity)
+
+	if Entities.isGroupless(data) then
+		Routing.forget(entity, data)
+		Entities.drop(entity, data)
+		References.forget(entity)
+	end
+end
+
+local function watchRemoval(group: Types.InternalGroup, entity: Types.Entity)
+	local watches = group.removalWatches
+	if typeof(entity) == 'Instance' and not watches[entity] then
+		local groupId = group.id
+		watches[entity] = entity.AncestryChanged:Connect(function(_, parent)
+			if not parent then
+				removeEntity(groupId, entity :: any)
+			end
+		end)
+	end
+end
+
+local function addEntity(groupId: number, entity: Types.Entity)
+	if isDestroyed(groupId) then
+		return
+	end
+	if entity == nil then
+		Log.nonFatal('Cannot add nil to Group %d.', nil, groupId)
+		return
+	end
+
+	if not Entities.join(entity, groupId) then
+		return
+	end
+
+	Routing.recheck(entity)
+
+	local group = groups[groupId]
+	if group.autoClean then
+		watchRemoval(group, entity)
+	end
+
+	GroupPresence.groupsChanged(entity)
+end
+
+function Groups.setAutoClean(groupId: number, enabled: boolean)
+	local group = groups[groupId]
+	if group.autoClean == enabled then
+		return
+	end
+	group.autoClean = enabled
+	if enabled then
+		for _, entity in group.members do
+			watchRemoval(group, entity)
+		end
+	else
+		unwatchAll(group)
+	end
+end
+
+local stopTracking: (player: Player) -> ()
+
+local function trackPlayer(player: Player, groupIds: { [number]: true }): Tracked
+	local state: Tracked = { groupIds = groupIds, stop = nil :: any }
+	tracked[player] = state
+
+	local charConn: RBXScriptConnection?
+	local charAncestryConn: RBXScriptConnection?
+	local hrpConn: RBXScriptConnection?
+
+	local function clearHrp(targetHrp: BasePart?)
+		if targetHrp and targetHrp ~= state.hrp then
+			return
+		end
+
+		if hrpConn then
+			hrpConn:Disconnect()
+			hrpConn = nil
+		end
+
+		local hrp = state.hrp
+		if hrp then
+			state.hrp = nil
+			References.release(player, hrp)
+
+			for groupId in table.clone(state.groupIds) do
+				removeEntity(groupId, hrp)
+			end
+
+			if state.hrp ~= hrp then
+				References.link(hrp, nil)
+			end
+		end
+	end
+
+	local function clearCharacter()
+		state.character = nil
+		if charConn then
+			charConn:Disconnect()
+			charConn = nil
+		end
+		if charAncestryConn then
+			charAncestryConn:Disconnect()
+			charAncestryConn = nil
+		end
+		clearHrp()
+	end
+
+	local function checkHrp(character: Model)
+		if character ~= state.character then
+			return
+		end
+
+		local hrp = character:FindFirstChild('HumanoidRootPart')
+
+		if hrp and hrp:IsA('BasePart') and hrp ~= state.hrp then
+			clearHrp()
+			state.hrp = hrp
+
+			References.link(hrp, player)
+
+			hrpConn = hrp.AncestryChanged:Connect(function()
+				if not hrp:IsDescendantOf(game) then
+					clearHrp(hrp)
+					local current = state.character
+					if current and current:IsDescendantOf(game) then
+						checkHrp(current)
+					end
+				end
+			end)
+
+			for groupId in table.clone(state.groupIds) do
+				if state.hrp ~= hrp then
+					break
+				elseif state.groupIds[groupId] then
+					addEntity(groupId, hrp)
+				end
+			end
+		end
+	end
+
+	local function onCharacterAdded(character: Model)
+		if next(state.groupIds) == nil then
+			stopTracking(player)
+			return
+		end
+
+		clearCharacter()
+		state.character = character
+		checkHrp(character)
+
+		charConn = character.ChildAdded:Connect(function(child)
+			if child.Name == 'HumanoidRootPart' then
+				checkHrp(character)
+			end
+		end)
+
+		-- Put back into the world, a character keeps its HRP without ChildAdded
+		charAncestryConn = character.AncestryChanged:Connect(function()
+			if character:IsDescendantOf(game) then
+				checkHrp(character)
+			end
+		end)
+	end
+
+	local addedConn = player.CharacterAdded:Connect(onCharacterAdded)
+	local removingConn = player.CharacterRemoving:Connect(function(character)
+		if state.character == character then
+			clearCharacter()
+		end
+	end)
+
+	state.stop = function()
+		addedConn:Disconnect()
+		removingConn:Disconnect()
+		clearCharacter()
+	end
+
+	if player.Character then
+		onCharacterAdded(player.Character)
+	end
+	return state
+end
+
+local function addPlayer(groupId: number, player: Player)
+	if player.Parent ~= Players or leaving[player] then
+		return
+	end
+
+	local state = tracked[player]
+	if state then
+		state.groupIds[groupId] = true
+	else
+		state = trackPlayer(player, { [groupId] = true })
+	end
+
+	local hrp = state.hrp
+	if hrp then
+		addEntity(groupId, hrp)
+	end
+end
+
+local function removePlayer(groupId: number, player: Player)
+	local state = tracked[player]
+	if not state then
+		return
+	end
+
+	state.groupIds[groupId] = nil
+	local hrp = state.hrp
+	if hrp then
+		removeEntity(groupId, hrp)
+	end
+end
+
+local function hasPlayer(groupId: number, player: Player): boolean
+	local state = tracked[player]
+	return state ~= nil and state.groupIds[groupId] ~= nil
+end
+
+function Groups.ofPlayer(player: Player): { Types.InternalGroup }
+	local list = {}
+	local state = tracked[player]
+	if state then
+		for groupId in state.groupIds do
+			table.insert(list, groups[groupId])
+		end
+	end
+	return list
+end
+
+local function dropAllPlayers(groupId: number)
+	for _, state in tracked do
+		state.groupIds[groupId] = nil
+	end
+end
+
+function stopTracking(player: Player)
+	local state = tracked[player]
+	if state then
+		state.stop()
+		tracked[player] = nil
+	end
+end
 
 local function removeMember(groupId: number, entity: Types.Entity)
 	local reference = References.entityToReference[entity]
 	if isPlayer(reference) then
-		PlayerTracker.unsubscribe(reference, groupId)
+		removePlayer(groupId, reference)
 		if References.entityOf(reference) == entity then
 			return
 		end
 	end
-	Members.remove(groupId, entity)
+	removeEntity(groupId, entity)
 end
 
 function Groups.add(groupId: number, reference: any)
@@ -31,9 +320,9 @@ function Groups.add(groupId: number, reference: any)
 	end
 
 	if isPlayer(reference) then
-		PlayerTracker.subscribe(reference, groupId)
+		addPlayer(groupId, reference)
 	else
-		Members.add(groupId, References.entityOf(reference))
+		addEntity(groupId, References.entityOf(reference))
 	end
 end
 
@@ -45,7 +334,7 @@ end
 
 function Groups.remove(groupId: number, reference: any)
 	if isPlayer(reference) then
-		PlayerTracker.unsubscribe(reference, groupId)
+		removePlayer(groupId, reference)
 		return
 	end
 
@@ -58,13 +347,12 @@ function Groups.removeBulk(groupId: number, references: { any })
 	end
 end
 
-Groups.addEntity = Members.add
-Groups.removeEntity = Members.remove
-Groups.setAutoClean = Members.setAutoClean
+Groups.addEntity = addEntity
+Groups.removeEntity = removeEntity
 
 function Groups.clear(groupId: number)
-	PlayerTracker.dropGroup(groupId)
-	local group = Registry.groups[groupId]
+	dropAllPlayers(groupId)
+	local group = groups[groupId]
 	local members = group and group.members
 	if members then
 		for idx = #members, 1, -1 do
@@ -78,7 +366,7 @@ end
 
 function Groups.contains(groupId: number, reference: any): boolean
 	return Entities.isIn(References.entityOf(reference), groupId)
-		or (isPlayer(reference) and PlayerTracker.isSubscribed(reference, groupId))
+		or (isPlayer(reference) and hasPlayer(groupId, reference))
 end
 
 function Groups.create(group: Types.InternalGroup)
@@ -91,8 +379,13 @@ function Groups.destroy(group: Types.InternalGroup)
 	GroupPresence.groupDestroyed(groupId)
 
 	Entities.dropGroup(group)
-	Members.dropGroup(group)
+	unwatchAll(group)
 	Registry.groups[groupId] = nil
 end
+
+Players.PlayerRemoving:Connect(function(player)
+	leaving[player] = true
+	stopTracking(player)
+end)
 
 return Groups

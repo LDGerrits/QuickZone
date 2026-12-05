@@ -14,7 +14,7 @@ local STRAT_PIVOT = Config.Strategy.PIVOT
 
 local DEFAULT_PRECISION_SQ = Config.Observer.precision ^ 2
 
-local UNCHECKED_VERSION = -1
+local UNCHECKED_VERSION = Config.UNCHECKED_VERSION
 
 local Entities = {}
 
