@@ -61,8 +61,6 @@ local function groupEvent(
 	return GroupPresence.track(self, if onArrive then fire else ignore, if onArrive then ignore else fire)
 end
 
--- The cleanups an observe callback returned, per entity or group. An entry starts a generation and an exit or
--- disconnect ends it, so a callback that yielded past that point has its cleanup run at once instead of kept
 local function cleanupStore()
 	local cleanups = {} :: { [any]: () -> () }
 	local generations = {} :: { [any]: number }
@@ -75,7 +73,7 @@ local function cleanupStore()
 		return nextGeneration
 	end
 
-	function store.keep(key: any, generation: number, cleanup: (() -> ())?)
+	function store.keepOrRun(key: any, generation: number, cleanup: (() -> ())?)
 		if type(cleanup) == 'function' then
 			if generations[key] == generation then
 				cleanups[key] = cleanup
@@ -137,7 +135,7 @@ function ObserverEvents.observe(
 
 	local cleanupEnter = self:onEnter(function(reference, zone, entity: any)
 		local generation = store.enter(entity)
-		store.keep(entity, generation, callback(reference, zone, entity))
+		store.keepOrRun(entity, generation, callback(reference, zone, entity))
 	end)
 
 	local cleanupExit = self:onExit(function(_, _, entity: any)
@@ -367,7 +365,7 @@ function ObserverEvents.observeGroup(
 	local disconnectTracker = GroupPresence.track(self, function(groupId, group, zone, entity)
 		local generation = store.enter(groupId)
 		Callbacks.call(function()
-			store.keep(groupId, generation, callback(group, zone, entity))
+			store.keepOrRun(groupId, generation, callback(group, zone, entity))
 		end, isSafe(observerId))
 	end, function(groupId)
 		local cleanup = store.exit(groupId)
@@ -376,7 +374,12 @@ function ObserverEvents.observeGroup(
 		end
 	end)
 
+	local disconnected = false
 	return function()
+		if disconnected then
+			return
+		end
+		disconnected = true
 		disconnectTracker()
 		store.close()
 	end

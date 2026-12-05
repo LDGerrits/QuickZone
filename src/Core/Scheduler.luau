@@ -25,7 +25,7 @@ local exitMembership = Memberships.exit
 local isSubscribed = Memberships.isSubscribed
 
 local treeExact = ZoneShapes.treeExact
-local containsPointViaBounds = ZoneShapes.containsPointViaBounds
+local containsPointFast = ZoneShapes.containsPointFast
 local firstLeaf = LinearBVH.firstLeaf
 local zoneIdToZoneObj = Registry.zoneIdToZoneObj
 local zoneSlotIds = ZoneShapes.zoneSlotIds
@@ -37,7 +37,7 @@ local autoSyncZones = Registry.autoSyncZones
 local observers = Registry.observers
 
 local dirtyProfiles = Routing.dirtyProfiles
-local invalidate = Routing.invalidate
+local forceCheck = Routing.forceCheck
 
 local staticTree = ZoneShapes.staticTree
 local recentTree = ZoneShapes.recentTree
@@ -160,10 +160,9 @@ local function stillHolds(zoneId: number, observerId: number, position: Vector3)
 		return false
 	end
 	local slot = zone.slot
-	return zoneSlotIds[slot] == zoneId and isAttachedTo(slot, observerId) and containsPointViaBounds(slot, position)
+	return zoneSlotIds[slot] == zoneId and isAttachedTo(slot, observerId) and containsPointFast(slot, position)
 end
 
--- Whether zones changed around the entity's last check, or anywhere in its clear cube while it stays inside that
 local function changedNearby(
 	changes: typeof(staticChanges),
 	since: number,
@@ -371,7 +370,7 @@ local function runTick(dt: number)
 				end
 
 				if shouldCheck and Routing.profilesDirty and dirtyProfiles[entity] then
-					invalidate(data)
+					forceCheck(data)
 					shouldCheck = false
 				elseif not shouldCheck then
 					local arm = if strategy ~= STRAT_POS then 0 elseif needsDynamic then fullArm else staticArm
@@ -497,7 +496,7 @@ local function runTick(dt: number)
 									and not isSubscribed(entity, observerId)
 								)
 							then
-								invalidate(data)
+								forceCheck(data)
 								continue
 							end
 
@@ -505,7 +504,7 @@ local function runTick(dt: number)
 						end
 					end
 					if Routing.profilesDirty and dirtyProfiles[entity] then
-						invalidate(data)
+						forceCheck(data)
 					elseif
 						moved.X < CLEAR_AFTER_MOVE
 						and moved.Y < CLEAR_AFTER_MOVE
@@ -561,7 +560,7 @@ local function recoverFromError()
 		ctx_checkingRate = nil
 	end
 	if ctx_checkingData then
-		invalidate(ctx_checkingData)
+		forceCheck(ctx_checkingData)
 		ctx_checkingData = nil
 	end
 end

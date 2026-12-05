@@ -41,8 +41,7 @@ function Routing.reroute(entity: Types.Entity)
 	dirtyTopology[entity] = true
 end
 
--- The next tick checks the entity again, whether or not it moved
-function Routing.invalidate(data: Types.EntityData)
+function Routing.forceCheck(data: Types.EntityData)
 	data.logicVersion = UNCHECKED_VERSION
 	data.clearRadius = 0
 end
@@ -51,7 +50,7 @@ function Routing.recheck(entity: Types.Entity)
 	Routing.reroute(entity)
 	local data = entityData[entity]
 	if data then
-		Routing.invalidate(data)
+		Routing.forceCheck(data)
 	end
 end
 

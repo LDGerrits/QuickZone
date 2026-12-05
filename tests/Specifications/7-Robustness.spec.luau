@@ -177,8 +177,7 @@ return function(Tiniest: Tiniest)
 		)
 
 		Test('A listener that changes the entity during an event decides what later listeners get.', function()
-			-- A second observer of the group takes the other path through a tick
-			for _, observerCount in { 1, 2 } do
+			for _, groupObservers in { 'one observer', 'two observers' } do
 				for _, case in { 'remove on enter', 'remove on transition', 'destroy zone on transition' } do
 					withCleanup(function(track)
 						local position = Vector3.new(-41150, 0, 41000)
@@ -190,7 +189,7 @@ return function(Tiniest: Tiniest)
 						local group = track(Group.new({ entities = { entity }, autoClean = false }))
 						local observer =
 							track(Observer.new({ zones = { zoneA, zoneB, zoneC }, groups = { group }, safety = false }))
-						if observerCount == 2 then
+						if groupObservers == 'two observers' then
 							local far = track(Zone.new(cube(position - AWAY)))
 							track(Observer.new({ zones = { far }, groups = { group }, safety = false }))
 						end
@@ -250,8 +249,8 @@ return function(Tiniest: Tiniest)
 								case == 'remove on transition'
 							then 'enter A, later enter A, transition first, exit first'
 							else 'enter A, later enter A, transition first, transition other, later transition other'
-						Expect(`{case}, {observerCount}: {table.concat(events, ', ')}`).is(
-							`{case}, {observerCount}: {expected}`
+						Expect(`{case}, {groupObservers}: {table.concat(events, ', ')}`).is(
+							`{case}, {groupObservers}: {expected}`
 						)
 					end)
 				end
@@ -305,6 +304,34 @@ return function(Tiniest: Tiniest)
 					end)
 				end
 			end
+		end)
+
+		Test('A group cleanup that disconnects finishes before the next cleanup runs.', function()
+			withCleanup(function(track)
+				local position = Vector3.new(-41180, 0, 41000)
+				local entity = { Position = position }
+				local zone = track(Zone.new(cube(position)))
+				local first = track(Group.new({ entities = { entity }, autoClean = false }))
+				local second = track(Group.new({ entities = { entity }, autoClean = false }))
+				local observer = track(Observer.new({ zones = { zone }, groups = { first, second } }))
+				local events = {}
+				local cleanups = 0
+				local disconnect: () -> ()
+				disconnect = observer:observeGroup(function()
+					return function()
+						cleanups += 1
+						local cleanup = cleanups
+						table.insert(events, `start {cleanup}`)
+						disconnect()
+						table.insert(events, `end {cleanup}`)
+					end
+				end)
+				QuickZone:update(1)
+
+				disconnect()
+
+				Expect(table.concat(events, ', ')).is('start 1, end 1, start 2, end 2')
+			end)
 		end)
 
 		Test('Callbacks connected while an event fires get the next event, not that one.', function()
@@ -2143,8 +2170,7 @@ return function(Tiniest: Tiniest)
 			observer:destroy()
 
 			for name, setter in setters do
-				local ok = pcall(setter, observer, 1)
-				Expect(`{name} {ok}`).is(`{name} false`)
+				Expect(`{name} {refuses('as the object was destroyed', setter, observer, 1)}`).is(`{name} true`)
 			end
 		end)
 

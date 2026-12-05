@@ -347,7 +347,6 @@ function Groups.removeBulk(groupId: number, references: { any })
 	end
 end
 
--- These take the entity as it is, past the lock on a managed group
 Groups.addEntity = addEntity
 Groups.removeEntity = removeEntity
 
