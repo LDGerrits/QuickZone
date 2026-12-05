@@ -37,6 +37,14 @@ function Snapshot.keys<K, V>(t: { [K]: V }): () -> (K?, V?)
 	end
 end
 
+function Snapshot.values<K, V>(t: { [K]: V }): () -> V?
+	local nextPair = Snapshot.keys(t)
+	return function(): V?
+		local _, value = nextPair()
+		return value
+	end
+end
+
 function Snapshot.collect<T>(iterate: () -> T?): { T }
 	local list = {}
 	for value in iterate do

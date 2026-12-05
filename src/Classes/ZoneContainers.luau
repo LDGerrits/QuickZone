@@ -17,6 +17,12 @@ function ZoneContainers.useFromPart(zoneFromPart: FromPart)
 	fromPart = zoneFromPart
 end
 
+local function addPart(zones: Types.InternalZones, part: BasePart): Types.Zone
+	local zone = fromPart(part, { isDynamic = zones:isDynamic() })
+	zones:_addZone(zone)
+	return zone
+end
+
 local function fromContainer(
 	config: PartsConfig?,
 	added: RBXScriptSignal,
@@ -28,9 +34,7 @@ local function fromContainer(
 
 	local function onAdded(instance: Instance)
 		if instance:IsA('BasePart') and not instanceToZone[instance] then
-			local zone = fromPart(instance, { isDynamic = zones:isDynamic() })
-			instanceToZone[instance] = zone
-			zones:_addZone(zone)
+			instanceToZone[instance] = addPart(zones, instance)
 		end
 	end
 
@@ -73,7 +77,7 @@ function ZoneContainers.fromParts(parts: { BasePart }, config: PartsConfig?): Ty
 	local zones = Zones.new(config) :: Types.InternalZones
 	for _, part in parts do
 		if typeof(part) == 'Instance' and part:IsA('BasePart') then
-			zones:_addZone(fromPart(part, { isDynamic = zones:isDynamic() }))
+			addPart(zones, part)
 		end
 	end
 	return zones
@@ -157,26 +161,20 @@ function ZoneContainers.fromTag(tag: string, config: PartsConfig?): Types.Zones
 		end
 	end
 
-	local function addZone(part: BasePart)
-		local newZone = fromPart(part, { isDynamic = zones:isDynamic() })
-		instanceToZone[part] = newZone
-		zones:_addZone(newZone)
-	end
-
 	local function claimPart(part: BasePart, claimer: Instance)
 		local claims = partClaims[part]
 		if claims then
 			if not claims[claimer] then
 				claims[claimer] = true
 				if Destroyed.isDestroyed(instanceToZone[part]) then
-					addZone(part)
+					instanceToZone[part] = addPart(zones, part)
 				end
 			end
 			return
 		end
 		partClaims[part] = { [claimer] = true }
 
-		addZone(part)
+		instanceToZone[part] = addPart(zones, part)
 
 		partDestroyingConnections[part] = part.Destroying:Connect(function()
 			dropPart(part)

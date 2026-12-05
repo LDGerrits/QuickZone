@@ -950,4 +950,56 @@ return function(Tiniest: Tiniest)
 			mover:destroy()
 		end)
 	end)
+
+	Describe('QuickZone:visualize', function()
+		Test('Draws each zone by shape, follows changes and removes everything when turned off.', function()
+			local function visual(zone: any): any
+				local folder = workspace:FindFirstChild('QuickZone_Debug_Visuals')
+				return folder and folder:FindFirstChild('Zone_' .. zone:getId())
+			end
+			local function step()
+				task.wait()
+				task.wait()
+			end
+
+			local at = CFrame.new(71000, 0, 0)
+			local block = Zone.new({ cframe = at, size = Vector3.new(2, 4, 6) })
+			local ball = Zone.new({ cframe = at, size = Vector3.one * 8, shape = 'Ball', isDynamic = true })
+			local cylinder = Zone.new({ cframe = at, size = Vector3.new(10, 4, 4), shape = 'Cylinder' })
+			local observer = Observer.new({ zones = { block }, groups = {} })
+
+			Expect(QuickZone:visualize(true) == QuickZone).is_true()
+			step()
+
+			Expect(visual(block).ClassName).is('BoxHandleAdornment')
+			Expect(visual(block).Size).is(Vector3.new(2, 4, 6))
+			Expect(visual(block).CFrame.Position).is(at.Position)
+			Expect(visual(block).Color3).is(Color3.fromRGB(0, 204, 255))
+			Expect(visual(ball).ClassName).is('SphereHandleAdornment')
+			Expect(visual(ball).Radius).is(4)
+			Expect(visual(ball).Color3).is(Color3.fromRGB(80, 141, 46))
+			Expect(visual(cylinder).ClassName).is('CylinderHandleAdornment')
+			Expect(visual(cylinder).Radius).is(2)
+			Expect(visual(cylinder).Height).is(10)
+
+			block:setShape('Ball')
+			cylinder:destroy()
+			step()
+			Expect(visual(block).ClassName).is('SphereHandleAdornment')
+			Expect((workspace :: any).QuickZone_Debug_Visuals:FindFirstChild('Zone_' .. ball:getId()) ~= nil).is_true()
+			Expect(#(workspace :: any).QuickZone_Debug_Visuals:GetChildren()).is(#QuickZone:getZones())
+
+			QuickZone:visualize(false)
+			Expect(workspace:FindFirstChild('QuickZone_Debug_Visuals')).is(nil)
+
+			QuickZone:visualize(true)
+			step()
+			Expect(visual(ball) ~= nil).is_true()
+			QuickZone:visualize(false)
+
+			observer:destroy()
+			block:destroy()
+			ball:destroy()
+		end)
+	end)
 end
