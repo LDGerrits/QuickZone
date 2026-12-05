@@ -120,7 +120,7 @@ local function otherZoneOf(observerId: number, data: Types.EntityData): number?
 	local hitCount = ZoneShapes.leavesAtPoint(position, leafHits)
 	for i = 1, hitCount do
 		local slot = leafHits[i]
-		if canMoveInto(slot, observerId) and ZoneShapes.leafContainsPoint(slot, position) then
+		if canMoveInto(slot, observerId) and ZoneShapes.leafHitContains(slot, position) then
 			return zoneSlotIds[slot]
 		end
 	end
