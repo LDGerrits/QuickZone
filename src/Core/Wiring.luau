@@ -164,36 +164,4 @@ function Wiring.setEnabled(observerId: number, enabled: boolean)
 	Routing.rerouteObserver(observerId)
 end
 
-function Wiring.setPriority(observerId: number, priority: number)
-	local observer = observers[observerId]
-	if observer.priority == priority then
-		return
-	end
-	observer.priority = priority
-	Routing.recheckAll()
-end
-
-function Wiring.setUpdateRate(observerId: number, hz: number)
-	local observer = observers[observerId]
-	if observer.updateRate == hz then
-		return
-	end
-	observer.updateRate = hz
-	Routing.rerouteObserver(observerId)
-end
-
-function Wiring.setPrecision(observerId: number, precision: number)
-	local observer = observers[observerId]
-	local precisionSq = precision ^ 2
-	if observer.precisionSq == precisionSq then
-		return
-	end
-	observer.precisionSq = precisionSq
-	Routing.rerouteObserver(observerId)
-end
-
-function Wiring.setSafety(observerId: number, safety: boolean)
-	observers[observerId].safety = safety
-end
-
 return Wiring

@@ -9,6 +9,7 @@
 
 local Config = require(script.Parent.Parent.Config)
 local Registry = require(script.Parent.Parent.Core.Registry)
+local Routing = require(script.Parent.Parent.Core.Routing)
 local Wiring = require(script.Parent.Parent.Core.Wiring)
 local Types = require(script.Parent.Parent.Types)
 local Destroyed = require(script.Parent.Parent.Utils.Destroyed)
@@ -49,6 +50,13 @@ local function checkGroup(group: any)
 		and (Registry.groups[group.id] == group or Destroyed.isDestroyed(group))
 	if not isGroup then
 		Log.fatal('Expected a Group, got %s.', nil, tostring(group))
+	end
+end
+
+-- For a setter held from before the destroy, which the dead object's metatable never sees
+local function checkAlive(observer: Types.InternalObserver, method: string)
+	if Destroyed.isDead(observer) then
+		Log.fatal('Cannot call %s, as the object was destroyed.', nil, method)
 	end
 end
 
@@ -299,7 +307,8 @@ end
 	@return Observer
 ]=]
 function Observer.setSafety(self: Types.InternalObserver, enabled: boolean): Types.Observer
-	Wiring.setSafety(self.id, not not enabled)
+	checkAlive(self, 'setSafety')
+	self.safety = not not enabled
 	return self
 end
 
@@ -313,7 +322,12 @@ end
 	@return Observer
 ]=]
 function Observer.setPriority(self: Types.InternalObserver, p: number): Types.Observer
-	Wiring.setPriority(self.id, checkPriority(p))
+	local priority = checkPriority(p)
+	checkAlive(self, 'setPriority')
+	if self.priority ~= priority then
+		self.priority = priority
+		Routing.recheckAll()
+	end
 	return self
 end
 
@@ -328,7 +342,12 @@ end
 	@return Observer
 ]=]
 function Observer.setUpdateRate(self: Types.InternalObserver, hz: number): Types.Observer
-	Wiring.setUpdateRate(self.id, checkUpdateRate(hz))
+	local updateRate = checkUpdateRate(hz)
+	checkAlive(self, 'setUpdateRate')
+	if self.updateRate ~= updateRate then
+		self.updateRate = updateRate
+		Routing.rerouteObserver(self.id)
+	end
 	return self
 end
 
@@ -342,7 +361,12 @@ end
 	@return Observer
 ]=]
 function Observer.setPrecision(self: Types.InternalObserver, n: number): Types.Observer
-	Wiring.setPrecision(self.id, checkPrecision(n))
+	local precisionSq = checkPrecision(n) ^ 2
+	checkAlive(self, 'setPrecision')
+	if self.precisionSq ~= precisionSq then
+		self.precisionSq = precisionSq
+		Routing.rerouteObserver(self.id)
+	end
 	return self
 end
 
