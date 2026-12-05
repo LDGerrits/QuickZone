@@ -1,8 +1,8 @@
 {
 	"name": "@rbxts/quickzone",
-	"version": "1.5.1",
+	"version": "1.6.0-beta.1",
 	"description": "A high-performance, physics-free spatial query library for Roblox. Maintain 60 FPS with 1M+ zones.",
-	"main": "src/init.lua",
+	"main": "src/init.luau",
 	"keywords": [
 		"zone",
 		"quickzone"
@@ -22,8 +22,8 @@
 		"access": "public"
 	},
 	"devDependencies": {
-		"@rbxts/compiler-types": "^2.1.0-types.1",
-		"@rbxts/types": "^1.0.664",
-		"typescript": "^4.9.5"
+		"@rbxts/compiler-types": "^3.0.0-types.0",
+		"@rbxts/types": "^1.0.964",
+		"typescript": "^5.5.3"
 	}
 }

@@ -1,0 +1,4 @@
+{
+	"luau-lsp.sourcemap.rojoProjectFile": "sourcemap.project.json",
+	"luau-lsp.studioPlugin.enabled": false
+}

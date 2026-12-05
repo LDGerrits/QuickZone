@@ -17,7 +17,7 @@ includeReadme = false
 
 [[home.features]]
 title = "Endless Scale"
-description = "The number of zones has zero impact on performance. Maintain 60 FPS even with over a million zones in your game."
+description = "The number of zones barely affects per-frame cost, because each lookup walks the LBVH in O(log Z). Maintain 60 FPS even with over a million zones in your game."
 
 [[home.features]]
 title = "Track Anything"
@@ -25,11 +25,11 @@ description = "Track Players, BaseParts, Models, Attachments, Bones, Cameras, or
 
 [[home.features]]
 title = "Budgeted Scheduler"
-description = "Set a hard frame budget (e.g., 1ms) to completely eliminate lag spikes. Workloads are smeared across frames to maintain a flat, predictable performance profile."
+description = "Set a frame budget (e.g., 1ms) to keep entity processing from causing lag spikes. Workloads are smeared across frames to maintain a flat, predictable performance profile."
 
 [[home.features]]
 title = "Shape Support"
-description = "Built-in for Blocks, Balls, Cylinders, Wedges and CornerWedges without relying on physics collision meshes."
+description = "Built-in for Blocks, Balls, Cylinders, Wedges and CornerWedges without relying on physics collision meshes. MeshParts and Unions are supported through their collision geometry."
 
 [[home.features]]
 title = "Declarative Lifecycles"
@@ -44,8 +44,8 @@ title = "ECS-Ready"
 description = "Built-in support for zero-allocation iterators and deterministic manual stepping, making it a perfect fit for ECS architectures and data-oriented workflows."
 
 [[home.features]]
-title = "Zero-Allocation Runtime"
-description = "By utilizing contiguous arrays and object pooling, QuickZone produces virtually zero GC pressure to avoid memory-related stutters."
+title = "Minimal GC Pressure"
+description = "The spatial update loop reuses its arrays and tree nodes instead of allocating new tables, so QuickZone produces virtually zero garbage and avoids memory-related stutters."
 
 [[home.features]]
 title = "Dynamic Zones"

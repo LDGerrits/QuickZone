@@ -1,0 +1,49 @@
+--!strict
+
+local CollectionService = game:GetService('CollectionService')
+
+local TagWatcher = {}
+
+function TagWatcher.watch(
+	tag: string,
+	onAddedOrMoved: (instance: Instance) -> (),
+	onRemoved: (instance: Instance) -> (),
+	accept: ((instance: Instance) -> boolean)?
+): () -> ()
+	local watching = {} :: { [Instance]: RBXScriptConnection }
+
+	local function startWatching(instance: Instance)
+		if watching[instance] or (accept and not accept(instance)) then
+			return
+		end
+		watching[instance] = instance.AncestryChanged:Connect(function()
+			onAddedOrMoved(instance)
+		end)
+		onAddedOrMoved(instance)
+	end
+
+	local function stopWatching(instance: Instance)
+		local conn = watching[instance]
+		if conn then
+			conn:Disconnect()
+			watching[instance] = nil
+		end
+		onRemoved(instance)
+	end
+
+	local addedConn = CollectionService:GetInstanceAddedSignal(tag):Connect(startWatching)
+	local removedConn = CollectionService:GetInstanceRemovedSignal(tag):Connect(stopWatching)
+	for _, instance in CollectionService:GetTagged(tag) do
+		startWatching(instance)
+	end
+
+	return function()
+		addedConn:Disconnect()
+		removedConn:Disconnect()
+		for instance in watching do
+			stopWatching(instance)
+		end
+	end
+end
+
+return TagWatcher

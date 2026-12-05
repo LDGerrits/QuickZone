@@ -1,3 +1,4 @@
 sourcemap.json
 build/
 .npmrc
+node_modules/

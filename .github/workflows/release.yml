@@ -30,3 +30,4 @@ jobs:
         with:
           files: quickzone.rbxm
           generate_release_notes: false
+          prerelease: ${{ contains(github.ref_name, '-') }}
