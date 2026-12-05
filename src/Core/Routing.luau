@@ -1,5 +1,4 @@
 --!native
---!optimize 2
 --!strict
 
 local Types = require(script.Parent.Parent.Types)

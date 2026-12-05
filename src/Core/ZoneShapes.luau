@@ -1,5 +1,4 @@
 --!native
---!optimize 2
 --!strict
 
 local Geometry = require(script.Parent.Parent.Utils.Geometry)
