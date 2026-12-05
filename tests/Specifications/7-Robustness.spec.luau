@@ -176,6 +176,88 @@ return function(Tiniest: Tiniest)
 			end
 		)
 
+		Test('A listener that changes the entity during an event decides what later listeners get.', function()
+			-- A second observer of the group takes the other path through a tick
+			for _, observerCount in { 1, 2 } do
+				for _, case in { 'remove on enter', 'remove on transition', 'destroy zone on transition' } do
+					withCleanup(function(track)
+						local position = Vector3.new(-41150, 0, 41000)
+						local target = position + Vector3.new(100, 0, 0)
+						local entity = { Position = position + AWAY }
+						local zoneA = track(Zone.new(cube(position)))
+						local zoneB = track(Zone.new(cube(target)))
+						local zoneC = track(Zone.new(cube(target)))
+						local group = track(Group.new({ entities = { entity }, autoClean = false }))
+						local observer =
+							track(Observer.new({ zones = { zoneA, zoneB, zoneC }, groups = { group }, safety = false }))
+						if observerCount == 2 then
+							local far = track(Zone.new(cube(position - AWAY)))
+							track(Observer.new({ zones = { far }, groups = { group }, safety = false }))
+						end
+
+						local acting = if case == 'remove on enter' then 'enter' else 'transition'
+						local changed: Types.Zone? = nil
+						local events = {}
+						local function record(event: string, zone: any)
+							local which = if zone == zoneA then 'A' elseif zone == changed then 'first' else 'other'
+							table.insert(events, `{event} {which}`)
+						end
+						local function listen(event: string)
+							local function connect(callback: Types.ObserverCallback)
+								if event == 'enter' then
+									observer:onEnter(callback)
+								else
+									observer:onTransition(callback)
+								end
+							end
+							connect(function(_, zone: any)
+								local fromA = zone == zoneA
+								local acts = event == acting and not changed and fromA == (case == 'remove on enter')
+								if acts then
+									changed = zone
+								end
+								record(event, zone)
+								if not acts then
+									return
+								end
+								if case == 'destroy zone on transition' then
+									zone:destroy()
+								else
+									group:remove(entity)
+								end
+							end)
+							connect(function(_, zone)
+								record(`later {event}`, zone)
+							end)
+						end
+						listen('enter')
+						listen('transition')
+						observer:onExit(function(_, zone)
+							record('exit', zone)
+						end)
+
+						entity.Position = position
+						QuickZone:update(1)
+						if case ~= 'remove on enter' then
+							entity.Position = target
+							QuickZone:update(1)
+							QuickZone:update(1)
+						end
+
+						local expected = if case == 'remove on enter'
+							then 'enter A, exit A'
+							elseif
+								case == 'remove on transition'
+							then 'enter A, later enter A, transition first, exit first'
+							else 'enter A, later enter A, transition first, transition other, later transition other'
+						Expect(`{case}, {observerCount}: {table.concat(events, ', ')}`).is(
+							`{case}, {observerCount}: {expected}`
+						)
+					end)
+				end
+			end
+		end)
+
 		Test('Callbacks connected while an event fires get the next event, not that one.', function()
 			withCleanup(function(track)
 				local position = Vector3.new(-41200, 0, 41000)
