@@ -258,6 +258,55 @@ return function(Tiniest: Tiniest)
 			end
 		end)
 
+		Test('A cleanup returned after its entry has ended runs at once, and leaves the newer one in place.', function()
+			for _, method in { 'observe', 'observeGroup' } do
+				for _, ending in { 'exit', 'disconnect' } do
+					withCleanup(function(track)
+						local position = Vector3.new(-41175, 0, 41000)
+						local entity = { Position = position + AWAY }
+						local zone = track(Zone.new(cube(position)))
+						local group = track(Group.new({ entities = { entity }, autoClean = false }))
+						local observer: any = track(Observer.new({ zones = { zone }, groups = { group } }))
+						local events = {}
+						local held: thread? = nil
+						local entries = 0
+						local disconnect = observer[method](observer, function()
+							entries += 1
+							local entry = entries
+							if entry == 1 then
+								held = coroutine.running()
+								coroutine.yield()
+							end
+							return function()
+								table.insert(events, `cleanup {entry}`)
+							end
+						end)
+						local function moveTo(target: Vector3)
+							entity.Position = target
+							QuickZone:update(1)
+						end
+
+						moveTo(position)
+						if ending == 'exit' then
+							moveTo(position + AWAY)
+							moveTo(position)
+						else
+							disconnect()
+						end
+						table.insert(events, 'resume')
+						task.spawn(held :: thread)
+						table.insert(events, 'leave')
+						moveTo(position + AWAY)
+
+						local expected = if ending == 'exit'
+							then 'resume, cleanup 1, leave, cleanup 2'
+							else 'resume, cleanup 1, leave'
+						Expect(`{method}, {ending}: {table.concat(events, ', ')}`).is(`{method}, {ending}: {expected}`)
+					end)
+				end
+			end
+		end)
+
 		Test('Callbacks connected while an event fires get the next event, not that one.', function()
 			withCleanup(function(track)
 				local position = Vector3.new(-41200, 0, 41000)
