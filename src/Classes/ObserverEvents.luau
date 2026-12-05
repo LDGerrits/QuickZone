@@ -61,8 +61,8 @@ local function groupEvent(
 	return GroupPresence.track(self, if onArrive then fire else ignore, if onArrive then ignore else fire)
 end
 
--- The cleanups an observe callback returned, per entity or group. Each entry and exit starts a new generation, so
--- a callback that yielded past the end of its entry has its cleanup run at once instead of kept
+-- The cleanups an observe callback returned, per entity or group. An entry starts a generation and an exit or
+-- disconnect ends it, so a callback that yielded past that point has its cleanup run at once instead of kept
 local function cleanupStore()
 	local cleanups = {} :: { [any]: () -> () }
 	local generations = {} :: { [any]: number }
