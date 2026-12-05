@@ -21,6 +21,7 @@ exclude = [
     "package.json",
     "examples.project.json",
     "serve.project.json",
+    "sourcemap.project.json",
     "test.project.json",
     "build",
     "scripts",
