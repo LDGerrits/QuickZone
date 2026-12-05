@@ -57,7 +57,8 @@ writers=(
 	'\.(linkedObservers|soleObserver|bucketIndex|needsStatic|needsDynamic|staticZoneCount|dynamicZoneCount) Routing'
 	'\.(precisionSq|updateRate) Routing,Wiring'
 	'\.logicVersion Scheduler,Routing'
-	'\.(lastPosition|clearCenter|clearRadius) Scheduler'
+	'\.(lastPosition|clearCenter) Scheduler'
+	'\.clearRadius Scheduler,Routing'
 	# ZoneShapes writes its own staticVersion and dynamicVersion, the counters entities copy
 	'\.(staticVersion|dynamicVersion) Scheduler,ZoneShapes'
 	'\.subscribers Links'
