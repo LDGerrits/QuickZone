@@ -10,7 +10,6 @@ local LinearBVH = require(script.Parent.Parent.Utils.LinearBVH)
 local Log = require(script.Parent.Parent.Utils.Log)
 local Links = require(script.Parent.Links)
 local Memberships = require(script.Parent.Memberships)
-local References = require(script.Parent.References)
 local Registry = require(script.Parent.Registry)
 local Routing = require(script.Parent.Routing)
 local ZoneChanges = require(script.Parent.ZoneChanges)
@@ -21,7 +20,6 @@ local touches = ZoneChanges.touches
 local touchesBox = ZoneChanges.touchesBox
 local clearRadiusAt = ZoneShapes.clearRadius
 local containsPoint = ZoneShapes.containsPoint
-local fireCallback = Callbacks.fire
 local moveMembership = Memberships.move
 local exitMembership = Memberships.exit
 local isSubscribed = Memberships.isSubscribed
@@ -38,8 +36,8 @@ local autoSyncZones = Registry.autoSyncZones
 
 local observers = Registry.observers
 
-local entityToReference = References.entityToReference
 local dirtyProfiles = Routing.dirtyProfiles
+local invalidate = Routing.invalidate
 
 local staticTree = ZoneShapes.staticTree
 local recentTree = ZoneShapes.recentTree
@@ -77,8 +75,6 @@ local nextBucketIndex = 1
 local bucketLastProcessedIndex = {} :: { [number]: number }
 local BUDGET_CHECK = 32
 local NOWHERE = Vector3.new(0 / 0, 0 / 0, 0 / 0)
-
-local UNCHECKED_VERSION = Config.UNCHECKED_VERSION
 
 local MAX_CLEAR_RADIUS = 32
 local CLEAR_AFTER_MOVE = 8
@@ -165,6 +161,23 @@ local function stillHolds(zoneId: number, observerId: number, position: Vector3)
 	end
 	local slot = zone.slot
 	return zoneSlotIds[slot] == zoneId and isAttachedTo(slot, observerId) and holdsPoint(slot, position)
+end
+
+-- Whether zones changed around the entity's last check, or anywhere in its clear cube while it stays inside that
+local function changedNearby(
+	changes: typeof(staticChanges),
+	since: number,
+	current: number,
+	data: Types.EntityData,
+	position: Vector3,
+	lastPosition: Vector3,
+	inClear: boolean
+): boolean
+	if inClear then
+		local center: Vector3, extent: Vector3 = data.clearCenter, (vector.one :: any) * data.clearRadius
+		return touchesBox(changes, since, current, center - extent, center + extent)
+	end
+	return touches(changes, since, current, position, lastPosition)
 end
 
 local function dropBucketProgress(rate: number)
@@ -328,47 +341,37 @@ local function runTick(dt: number)
 				end
 
 				if not shouldCheck and needsDynamic and data.dynamicVersion ~= dynamicVersion then
-					if inClear then
-						local center: Vector3, extent: Vector3 =
-							data.clearCenter, (vector.one :: any) * data.clearRadius
-						shouldCheck = touchesBox(
-							dynamicChanges,
-							data.dynamicVersion,
-							dynamicVersion,
-							center - extent,
-							center + extent
-						)
-					else
-						shouldCheck =
-							touches(dynamicChanges, data.dynamicVersion, dynamicVersion, position, lastPosition)
-					end
+					shouldCheck = changedNearby(
+						dynamicChanges,
+						data.dynamicVersion,
+						dynamicVersion,
+						data,
+						position,
+						lastPosition,
+						inClear
+					)
 					if not shouldCheck then
 						data.dynamicVersion = dynamicVersion
 					end
 				end
 
 				if not shouldCheck and needsStatic and data.staticVersion ~= staticVersion then
-					if inClear then
-						local center: Vector3, extent: Vector3 =
-							data.clearCenter, (vector.one :: any) * data.clearRadius
-						shouldCheck = touchesBox(
-							staticChanges,
-							data.staticVersion,
-							staticVersion,
-							center - extent,
-							center + extent
-						)
-					else
-						shouldCheck = touches(staticChanges, data.staticVersion, staticVersion, position, lastPosition)
-					end
+					shouldCheck = changedNearby(
+						staticChanges,
+						data.staticVersion,
+						staticVersion,
+						data,
+						position,
+						lastPosition,
+						inClear
+					)
 					if not shouldCheck then
 						data.staticVersion = staticVersion
 					end
 				end
 
 				if shouldCheck and Routing.profilesDirty and dirtyProfiles[entity] then
-					data.logicVersion = UNCHECKED_VERSION
-					data.clearRadius = 0
+					invalidate(data)
 					shouldCheck = false
 				elseif not shouldCheck then
 					local arm = if strategy ~= STRAT_POS then 0 elseif needsDynamic then fullArm else staticArm
@@ -426,21 +429,8 @@ local function runTick(dt: number)
 								exitMembership(soleObserverId, entity, data)
 							end
 						elseif zoneIdx ~= currentZoneId then
-							local zone = zoneIdToZoneObj[zoneIdx]
-							if zone then
-								local soleObserver = observer :: Types.InternalObserver
+							if zoneIdToZoneObj[zoneIdx] then
 								moveMembership(soleObserverId, entity, data, zoneIdx)
-								fireCallback(
-									if currentZoneId
-										then soleObserver.transitionedCallbacks
-										else soleObserver.enteredCallbacks,
-									soleObserverId,
-									References.everLinked and entityToReference[entity] or entity,
-									zone,
-									entity,
-									soleObserver.safety,
-									zoneIdx
-								)
 							end
 						end
 					else
@@ -507,27 +497,15 @@ local function runTick(dt: number)
 									and not isSubscribed(entity, observerId)
 								)
 							then
-								data.logicVersion = UNCHECKED_VERSION
+								invalidate(data)
 								continue
 							end
 
 							moveMembership(observerId, entity, data, zoneIdx)
-
-							local reference = entityToReference[entity] or entity
-							fireCallback(
-								if currentZoneId then observer.transitionedCallbacks else observer.enteredCallbacks,
-								observerId,
-								reference,
-								zone,
-								entity,
-								observer.safety,
-								zoneIdx
-							)
 						end
 					end
 					if Routing.profilesDirty and dirtyProfiles[entity] then
-						data.logicVersion = UNCHECKED_VERSION
-						data.clearRadius = 0
+						invalidate(data)
 					elseif
 						moved.X < CLEAR_AFTER_MOVE
 						and moved.Y < CLEAR_AFTER_MOVE
@@ -583,8 +561,7 @@ local function recoverFromError()
 		ctx_checkingRate = nil
 	end
 	if ctx_checkingData then
-		ctx_checkingData.logicVersion = UNCHECKED_VERSION
-		ctx_checkingData.clearRadius = 0
+		invalidate(ctx_checkingData)
 		ctx_checkingData = nil
 	end
 end

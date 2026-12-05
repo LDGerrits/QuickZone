@@ -80,6 +80,17 @@ function Memberships.move(observerId: number, entity: Types.Entity, data: Types.
 		removeOccupant(oldZoneId)
 	end
 	addOccupant(zoneId)
+
+	local reference = References.everLinked and entityToReference[entity] or entity
+	fire(
+		if oldZoneId then observer.transitionedCallbacks else observer.enteredCallbacks,
+		observerId,
+		reference,
+		zoneIdToZoneObj[zoneId],
+		entity,
+		observer.safety,
+		zoneId
+	)
 end
 
 function Memberships.exit(observerId: number, entity: Types.Entity, data: Types.EntityData)
@@ -140,16 +151,6 @@ local function leaveDestroyedZone(observer: Types.InternalObserver, zoneId: numb
 		local otherId = otherZoneOf(observerId, data)
 		if otherId then
 			Memberships.move(observerId, entity, data, otherId)
-			local reference = entityToReference[entity] or entity
-			fire(
-				observer.transitionedCallbacks,
-				observerId,
-				reference,
-				zoneIdToZoneObj[otherId],
-				entity,
-				observer.safety,
-				otherId
-			)
 		else
 			Memberships.exit(observerId, entity, data)
 		end
