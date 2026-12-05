@@ -1,5 +1,4 @@
 --!native
---!optimize 2
 --!strict
 
 local Registry = require(script.Parent.Registry)

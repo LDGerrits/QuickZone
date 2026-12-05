@@ -1,5 +1,4 @@
 --!native
---!optimize 2
 --!strict
 
 local LinearBVH = require(script.Parent.Parent.Utils.LinearBVH)
