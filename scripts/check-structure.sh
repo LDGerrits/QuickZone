@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
-# Fails when a class does a multi-step Core operation itself. Operations that take several steps in a set order
+# Fails when a class does an ordered Core operation itself. Operations that take several steps in a set order
 # belong to Core/Groups, Core/Wiring and Core/GroupPresence, so a class that looks right on its own can't skip a step.
-# Classes may still read Core tables and make single-owner calls (Callbacks.connect, ZoneShapes.setCFrame, ...).
+# Classes may still read Core tables and make single-owner calls (Callbacks.connect, ZoneShapes.setCFrame, ...), and
+# a setter may write its own field and then call Routing.recheckAll or Routing.rerouteObserver.
 # It also fails when a module writes a field of entity, group, observer or Registry state that another module owns
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 # One line per owner: its operations that a coordinator now sequences
 forbidden=(
-	'Routing\.(reroute|recheck|invalidate|leaveBucket|changeZoneCount|forget|settle)\('
+	'Routing\.(reroute|recheck|forceCheck|leaveBucket|changeZoneCount|forget|settle)\('
 	'Links\.(attach|detach|detachAll|subscribe|unsubscribe|unsubscribeAll)\('
 	'Entities\.(join|leave|drop|dropGroup)\('
 	'Memberships\.(move|exit|exitObserver|exitUnsubscribed|leaveZone|setZoneDestroying)\('

@@ -53,8 +53,7 @@ local function checkGroup(group: any)
 	end
 end
 
--- For a setter held from before the destroy, which the dead object's metatable never sees
-local function checkAlive(observer: Types.InternalObserver, method: string)
+local function checkHeldSetter(observer: Types.InternalObserver, method: string)
 	if Destroyed.isDead(observer) then
 		Log.fatal('Cannot call %s, as the object was destroyed.', nil, method)
 	end
@@ -288,6 +287,7 @@ end
 	@return Observer
 ]=]
 function Observer.setEnabled(self: Types.InternalObserver, enabled: boolean): Types.Observer
+	checkHeldSetter(self, 'setEnabled')
 	Wiring.setEnabled(self.id, not not enabled)
 	return self
 end
@@ -307,7 +307,7 @@ end
 	@return Observer
 ]=]
 function Observer.setSafety(self: Types.InternalObserver, enabled: boolean): Types.Observer
-	checkAlive(self, 'setSafety')
+	checkHeldSetter(self, 'setSafety')
 	self.safety = not not enabled
 	return self
 end
@@ -323,7 +323,7 @@ end
 ]=]
 function Observer.setPriority(self: Types.InternalObserver, p: number): Types.Observer
 	local priority = checkPriority(p)
-	checkAlive(self, 'setPriority')
+	checkHeldSetter(self, 'setPriority')
 	if self.priority ~= priority then
 		self.priority = priority
 		Routing.recheckAll()
@@ -343,7 +343,7 @@ end
 ]=]
 function Observer.setUpdateRate(self: Types.InternalObserver, hz: number): Types.Observer
 	local updateRate = checkUpdateRate(hz)
-	checkAlive(self, 'setUpdateRate')
+	checkHeldSetter(self, 'setUpdateRate')
 	if self.updateRate ~= updateRate then
 		self.updateRate = updateRate
 		Routing.rerouteObserver(self.id)
@@ -362,7 +362,7 @@ end
 ]=]
 function Observer.setPrecision(self: Types.InternalObserver, n: number): Types.Observer
 	local precisionSq = checkPrecision(n) ^ 2
-	checkAlive(self, 'setPrecision')
+	checkHeldSetter(self, 'setPrecision')
 	if self.precisionSq ~= precisionSq then
 		self.precisionSq = precisionSq
 		Routing.rerouteObserver(self.id)

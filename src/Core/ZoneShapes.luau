@@ -439,7 +439,6 @@ function ZoneShapes.remove(slot: number)
 	table.insert(if leafStays then orphanLeafSlots else ZoneShapes.freeZoneSlots, slot)
 end
 
--- Exact, for any slot
 function ZoneShapes.containsPoint(slot: number, point: Vector3): boolean
 	local shapeType = shapeTypes[slot]
 	if not shapeType then
@@ -532,8 +531,7 @@ function ZoneShapes.clearRadius(point: Vector3, maxRadius: number, useStatic: bo
 	return if radius > 0 then radius else 0
 end
 
--- The same answer for any slot, cheaper when the zone fills its bounds
-function ZoneShapes.containsPointViaBounds(slot: number, point: Vector3): boolean
+function ZoneShapes.containsPointFast(slot: number, point: Vector3): boolean
 	if treeExact[slot] then
 		local min, max = boundsOf(slot)
 		return vector.max(min :: any, point :: any) :: any == point
@@ -542,7 +540,6 @@ function ZoneShapes.containsPointViaBounds(slot: number, point: Vector3): boolea
 	return ZoneShapes.containsPoint(slot, point)
 end
 
--- Only for a slot a tree query just returned for this point
 function ZoneShapes.leafHitContains(slot: number, point: Vector3): boolean
 	return treeExact[slot] == true or ZoneShapes.containsPoint(slot, point)
 end
