@@ -2085,6 +2085,115 @@ return function(Tiniest: Tiniest)
 			end
 		)
 
+		Test('A character that is not in the world is not tracked until it is.', function()
+			withCleanup(function(track)
+				waitForCharacter()
+				local players = track(Group.players())
+				local model = Instance.new('Model')
+				local root = Instance.new('Part')
+				root.Name = 'HumanoidRootPart'
+				root.Anchored = true
+				root.Parent = model
+
+				player.Character = model
+				task.wait()
+				task.wait()
+				local before = players:contains(root)
+				local resolved = QuickZone:getEntityOfReference(player)
+				model.Parent = workspace
+				task.wait()
+				local after = players:contains(root)
+				model.Parent = nil
+				task.wait()
+				local removed = players:contains(root)
+				player:LoadCharacterAsync()
+				waitForCharacter()
+				model:Destroy()
+
+				Expect(before).is(false)
+				Expect(resolved).is(nil)
+				Expect(after).is(true)
+				Expect(removed).is(false)
+			end)
+		end)
+
+		Test('A root also added to a group directly still reports its player when it is replaced.', function()
+			withCleanup(function(track)
+				local hrp = waitForCharacter():FindFirstChild('HumanoidRootPart') :: BasePart
+				track(Group.players())
+				-- Deferred signals bring the part in a step later
+				task.wait()
+				local direct = track(Group.new({ entities = { hrp } }))
+				local zone = track(Zone.new(cube(hrp.Position, 2000)))
+				local observer = track(Observer.new({ zones = { zone }, groups = { direct }, safety = false }))
+				local enters, exits = 0, 0
+				observer:onPlayerEnter(function()
+					enters += 1
+				end)
+				observer:onPlayerExit(function()
+					exits += 1
+				end)
+				QuickZone:update(1)
+
+				player:LoadCharacterAsync()
+				waitForCharacter()
+				task.wait()
+				task.wait()
+				QuickZone:update(1)
+
+				Expect(enters).is(1)
+				Expect(exits).is(1)
+				Expect(QuickZone:getReferenceOfEntity(hrp)).is(hrp)
+				Expect(#direct:getEntities()).is(0)
+			end)
+		end)
+
+		Test('A replaced root left in a group is a plain part there, not a second copy of its player.', function()
+			withCleanup(function(track)
+				local hrp = waitForCharacter():FindFirstChild('HumanoidRootPart') :: BasePart
+				local position = hrp.Position
+				track(Group.players())
+				task.wait()
+				local direct = track(Group.new({ entities = { hrp }, autoClean = false }))
+				local zone = track(Zone.new(cube(position, 2000)))
+				local observer = track(Observer.new({ zones = { zone }, groups = { direct }, safety = false }))
+				local playerExits = 0
+				observer:onPlayerExit(function()
+					playerExits += 1
+				end)
+				QuickZone:update(1)
+
+				player:LoadCharacterAsync()
+				waitForCharacter()
+				task.wait()
+				task.wait()
+				QuickZone:update(1)
+
+				Expect(playerExits).is(1)
+				Expect(QuickZone:getReferenceOfEntity(hrp)).is(hrp)
+				Expect(#observer:getPlayersInside()).is(0)
+				QuickZone:removeEntity(hrp)
+				Expect(#direct:getEntities()).is(0)
+			end)
+		end)
+
+		Test('A character taken out and put back at once keeps its player in an autoClean group.', function()
+			withCleanup(function(track)
+				local character = waitForCharacter()
+				local group = track(Group.new())
+				group:add(player)
+				task.wait()
+
+				character.Parent = nil
+				character.Parent = workspace
+				task.wait()
+				task.wait()
+
+				Expect(group:contains(player)).is(true)
+				Expect(#group:getEntities()).is(1)
+			end)
+		end)
+
 		Test('removeEntity on a player in a managed group warns once and keeps it there.', function()
 			withCleanup(function(track)
 				waitForCharacter()
