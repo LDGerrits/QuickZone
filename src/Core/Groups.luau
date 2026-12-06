@@ -68,12 +68,19 @@ local function removeEntity(groupId: number, entity: Types.Entity)
 	end
 end
 
+-- A player's root in a group that holds the player is looked after by their tracker
+local function isTrackedRoot(groupId: number, entity: Types.Entity): boolean
+	local reference = References.entityToReference[entity]
+	local state = if isPlayer(reference) then tracked[reference] else nil
+	return state ~= nil and (state.hrp :: any) == entity and state.groupIds[groupId] ~= nil
+end
+
 local function watchRemoval(group: Types.InternalGroup, entity: Types.Entity)
 	local watches = group.removalWatches
 	if typeof(entity) == 'Instance' and not watches[entity] then
 		local groupId = group.id
 		watches[entity] = entity.AncestryChanged:Connect(function(_, parent)
-			if not parent then
+			if not parent and not isTrackedRoot(groupId, entity :: any) then
 				removeEntity(groupId, entity :: any)
 			end
 		end)
@@ -144,11 +151,23 @@ local function trackPlayer(player: Player, groupIds: { [number]: true }): Tracke
 			References.release(player, hrp)
 
 			for groupId in table.clone(state.groupIds) do
+				-- A callback may have brought the same root back, into these groups too
+				if state.hrp == hrp then
+					break
+				end
 				removeEntity(groupId, hrp)
 			end
 
+			-- In a group it was added to directly, it leaves as the player and is then an ordinary part
+			local data = Entities.entityData[hrp]
+			if data and state.hrp ~= hrp then
+				Memberships.exitAll(hrp, data)
+			end
 			if state.hrp ~= hrp then
 				References.link(hrp, nil)
+				if Entities.entityData[hrp] then
+					Routing.recheck(hrp)
+				end
 			end
 		end
 	end
@@ -173,7 +192,8 @@ local function trackPlayer(player: Player, groupIds: { [number]: true }): Tracke
 
 		local hrp = character:FindFirstChild('HumanoidRootPart')
 
-		if hrp and hrp:IsA('BasePart') and hrp ~= state.hrp then
+		-- A character can be assigned before it is in the world; its AncestryChanged brings it back here
+		if hrp and hrp:IsA('BasePart') and hrp ~= state.hrp and hrp:IsDescendantOf(game) then
 			clearHrp()
 			state.hrp = hrp
 

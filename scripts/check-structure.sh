@@ -12,7 +12,7 @@ forbidden=(
 	'Routing\.(reroute|recheck|forceCheck|leaveBucket|changeZoneCount|forget|settle)\('
 	'Links\.(attach|detach|detachAll|subscribe|unsubscribe|unsubscribeAll)\('
 	'Entities\.(join|leave|drop|dropGroup)\('
-	'Memberships\.(move|exit|exitObserver|exitUnsubscribed|leaveZone|setZoneDestroying)\('
+	'Memberships\.(move|exit|exitObserver|exitUnsubscribed|exitAll|leaveZone|setZoneDestroying)\('
 	'GroupPresence\.(groupsChanged|subscriptionChanged|groupDestroyed)\('
 	'ZoneShapes\.(setDynamic|allocateSlot|add|remove)\('
 	'References\.(link|forget|release)\('
