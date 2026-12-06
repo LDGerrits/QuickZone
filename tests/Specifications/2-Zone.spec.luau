@@ -10,9 +10,11 @@ local Util = require(TestFolder.Util)
 
 local Types = require(ReplicatedStorage.QuickZone.Types)
 local QuickZone = require(ReplicatedStorage.QuickZone)
+local Registry = require(ReplicatedStorage.QuickZone.Core.Registry)
+local ZoneShapes = require(ReplicatedStorage.QuickZone.Core.ZoneShapes)
 local Zone = QuickZone.Zone
 
-local SHAPE_TYPES = { 'Block', 'Ball', 'Cylinder', 'Wedge', 'CornerWedge' }
+local SHAPE_TYPES = Util.SHAPES
 
 type Tiniest = typeof(require(TiniestFolder.tiniest_for_roblox).configure({}))
 
@@ -527,25 +529,21 @@ return function(Tiniest: Tiniest)
 			model.Parent = workspace
 			zones = Zone.fromTag(tag)
 
-			-- Tag the model
 			CollectionService:AddTag(model, tag)
 			task.wait()
 
 			Expect(#zones:getZones()).is(1)
 
-			-- Tag the part directly
 			CollectionService:AddTag(part, tag)
 			task.wait()
 
 			Expect(#zones:getZones()).is(1)
 
-			-- Remove tag from model
 			CollectionService:RemoveTag(model, tag)
 			task.wait()
 
 			Expect(#zones:getZones()).is(1)
 
-			-- Remove tag from part
 			CollectionService:RemoveTag(part, tag)
 			task.wait()
 
@@ -553,6 +551,48 @@ return function(Tiniest: Tiniest)
 			zones:destroy()
 			model:Destroy()
 			part:Destroy()
+		end)
+
+		Test('A part whose zone was destroyed gets a new one when a tag claims it again.', function()
+			Util.withCleanup(function(track)
+				local tag = 'QZ_FROM_TAG_RECLAIM'
+				local model = track(Instance.new('Model'))
+				local part = track(CreatePart())
+
+				part.Parent = model
+				model.Parent = workspace
+				CollectionService:AddTag(part, tag)
+				CollectionService:AddTag(model, tag)
+				local zones = track(Zone.fromTag(tag))
+				zones:getZones()[1]:destroy()
+				local afterDestroy = #zones:getZones()
+
+				CollectionService:RemoveTag(part, tag)
+				task.wait()
+				CollectionService:AddTag(part, tag)
+				task.wait()
+
+				Expect(afterDestroy).is(0)
+				Expect(#zones:getZones()).is(1)
+			end)
+		end)
+
+		Test('A part whose zone was destroyed stays without one when it moves.', function()
+			Util.withCleanup(function(track)
+				local tag = 'QZ_FROM_TAG_DESTROYED_MOVES'
+				local folder = track(Instance.new('Folder'))
+				local part = track(CreatePart())
+
+				folder.Parent = workspace
+				CollectionService:AddTag(part, tag)
+				local zones = track(Zone.fromTag(tag))
+				zones:getZones()[1]:destroy()
+
+				part.Parent = folder
+				task.wait()
+
+				Expect(#zones:getZones()).is(0)
+			end)
 		end)
 
 		Test('Tagged container outside workspace drops zones, re-parenting restores them.', function()
@@ -673,6 +713,21 @@ return function(Tiniest: Tiniest)
 			part:Destroy()
 		end)
 
+		Test('A zone without a reference starts syncing once it gets one.', function()
+			local part = CreatePart()
+			local zone = Zone.new({ cframe = CFrame.identity, size = Vector3.one * 10 })
+			zone:setAutoSync(true)
+			Expect(zone:isDynamic()).is_true()
+
+			zone:setReference(part)
+			part.CFrame = CFrame.new(25, 0, 0)
+			QuickZone:update(1 / 10)
+
+			Expect(zone:getPosition()).is(Vector3.new(25, 0, 0))
+			zone:destroy()
+			part:Destroy()
+		end)
+
 		Test('Reference size changes propagate to the zone.', function()
 			local size = Vector3.one * 20
 			local part = CreatePart({ Size = Vector3.one * 10 })
@@ -746,6 +801,35 @@ return function(Tiniest: Tiniest)
 			zone:destroy()
 			partA:Destroy()
 			partB:Destroy()
+		end)
+
+		Test('Mesh zones that fell back to Block are Mesh again once the reference is a part.', function()
+			local part: MeshPart = Create({
+				className = 'MeshPart',
+				properties = { CFrame = CFrame.new(500, 0, 0), Size = Vector3.one * 10 },
+			})
+			local attachment: Attachment = Create({ className = 'Attachment' })
+			local zone = Zone.fromPart(part)
+			local orphaned: Types.Zone
+
+			CaptureWarnings(function()
+				zone:setReference(attachment)
+				orphaned = Zone.new({ cframe = part.CFrame, size = part.Size, shape = 'Mesh' })
+			end)
+
+			Expect(zone:getShape()).is('Block')
+			Expect(orphaned:getShape()).is('Block')
+
+			zone:setReference(part)
+			orphaned:setReference(part)
+
+			Expect(zone:getShape()).is('Mesh')
+			Expect(orphaned:getShape()).is('Mesh')
+
+			zone:destroy()
+			orphaned:destroy()
+			part:Destroy()
+			attachment:Destroy()
 		end)
 
 		Test('Rewires autoSync to the new reference, disconnecting from the old one.', function()
@@ -870,6 +954,46 @@ return function(Tiniest: Tiniest)
 			zone:destroy()
 		end)
 
+		Test('getCFrame returns the exact CFrame given, scaled and skewed ones too.', function()
+			local rng = Random.new(11)
+			local zone = Zone.new({ cframe = CFrame.identity, size = Vector3.one * 5 })
+			local mismatches = 0
+			for i = 1, 200 do
+				local cframe = CFrame.new(
+					rng:NextNumber(-3e4, 3e4),
+					rng:NextNumber(-3e4, 3e4),
+					rng:NextNumber(-3e4, 3e4)
+				) * CFrame.fromEulerAnglesXYZ(rng:NextNumber(-7, 7), rng:NextNumber(-7, 7), rng:NextNumber(-7, 7))
+				if i % 2 == 0 then
+					cframe = CFrame.new(1, 2, 3, 2, 0.3, 0, 0.1, 1.5, 0.2, 0, 0.4, 0.7) * cframe
+				end
+				zone:setCFrame(cframe)
+				local given, kept = { cframe:GetComponents() }, { zone:getCFrame():GetComponents() }
+				for c = 1, 12 do
+					if given[c] ~= kept[c] then
+						mismatches += 1
+						break
+					end
+				end
+			end
+			zone:destroy()
+
+			Expect(mismatches).is(0)
+		end)
+
+		Test('Setting a CFrame equal to the current one records no zone change.', function()
+			local cframe = CFrame.new(9000, 0, 9700) * CFrame.Angles(0.3, 0.2, 0.1)
+			local zone = Zone.new({ cframe = cframe, size = Vector3.one * 10 })
+			QuickZone:rebuild()
+			local version = ZoneShapes.staticVersion
+
+			zone:setCFrame(CFrame.new(cframe:GetComponents()))
+			QuickZone:rebuild()
+
+			Expect(ZoneShapes.staticVersion).is(version)
+			zone:destroy()
+		end)
+
 		Test('Zone updates after setCFrame, no tick.', function()
 			local point = Vector3.zero
 			local cframe = CFrame.new(0, 0, 15)
@@ -973,6 +1097,22 @@ return function(Tiniest: Tiniest)
 		local size = Vector3.one * 10
 		local rotation = CFrame.Angles(0, math.pi / 4, 0)
 
+		Test('Block: a skewed, scaled CFrame agrees with PointToObjectSpace.', function()
+			local cframe =
+				CFrame.fromMatrix(Vector3.zero, Vector3.new(2, 0, 0), Vector3.new(1, 1, 0), Vector3.new(0, 0, 1))
+			local zone = Zone.new({ cframe = cframe, size = size })
+			local rng = Random.new(9)
+			for _ = 1, 200 do
+				local point = Util.randomOffset(rng, 12)
+				local localPoint = cframe:PointToObjectSpace(point)
+				local expected = math.abs(localPoint.X) <= 5
+					and math.abs(localPoint.Y) <= 5
+					and math.abs(localPoint.Z) <= 5
+				Expect(zone:isPointInside(point)).is(expected)
+			end
+			zone:destroy()
+		end)
+
 		Test('Block: checks points of aligned and rotated zones.', function()
 			local zoneA = Zone.new({ cframe = CFrame.identity, size = size })
 			local zoneB = Zone.new({ cframe = rotation, size = size })
@@ -981,10 +1121,10 @@ return function(Tiniest: Tiniest)
 			Expect(zoneA:isPointInside(Vector3.new(4.9, 4.9, 4.9))).is_true()
 			Expect(zoneA:isPointInside(Vector3.new(5.1, 0, 0))).never_is_true()
 			Expect(zoneA:isPointInside(Vector3.new(100, 0, 0))).never_is_true()
-			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.zero))).is_true()
-			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(4.9, 4.9, 4.9)))).is_true()
-			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(5.1, 0, 0)))).never_is_true()
-			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(100, 0, 0)))).never_is_true()
+			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.zero) :: Vector3)).is_true()
+			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(4.9, 4.9, 4.9)) :: Vector3)).is_true()
+			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(5.1, 0, 0)) :: Vector3)).never_is_true()
+			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(100, 0, 0)) :: Vector3)).never_is_true()
 			Expect(zoneA:isPointInside(Vector3.new(5, 0, 0))).is_true()
 			Expect(zoneA:isPointInside(Vector3.new(-5, 0, 0))).is_true()
 			Expect(zoneA:isPointInside(Vector3.new(5, 5, 5))).is_true()
@@ -1002,10 +1142,10 @@ return function(Tiniest: Tiniest)
 			Expect(zoneA:isPointInside(Vector3.new(4.9, 0, 0))).is_true()
 			Expect(zoneA:isPointInside(Vector3.new(5.1, 0, 0))).never_is_true()
 			Expect(zoneA:isPointInside(Vector3.new(4.9, 4.9, 4.9))).never_is_true()
-			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.zero))).is_true()
-			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(4.9, 0, 0)))).is_true()
-			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(5.1, 0, 0)))).never_is_true()
-			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(4.9, 4.9, 4.9)))).never_is_true()
+			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.zero) :: Vector3)).is_true()
+			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(4.9, 0, 0)) :: Vector3)).is_true()
+			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(5.1, 0, 0)) :: Vector3)).never_is_true()
+			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(4.9, 4.9, 4.9)) :: Vector3)).never_is_true()
 
 			zoneA:destroy()
 			zoneB:destroy()
@@ -1020,11 +1160,11 @@ return function(Tiniest: Tiniest)
 			Expect(zoneA:isPointInside(Vector3.new(4.9, 4.9, 0))).is_true()
 			Expect(zoneA:isPointInside(Vector3.new(0, 4.9, 4.9))).never_is_true()
 			Expect(zoneA:isPointInside(Vector3.new(0, 100, 0))).never_is_true()
-			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.zero))).is_true()
-			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(4.9, 0, 0)))).is_true()
-			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(4.9, 4.9, 0)))).is_true()
-			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(0, 4.9, 4.9)))).never_is_true()
-			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(0, 100, 0)))).never_is_true()
+			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.zero) :: Vector3)).is_true()
+			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(4.9, 0, 0)) :: Vector3)).is_true()
+			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(4.9, 4.9, 0)) :: Vector3)).is_true()
+			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(0, 4.9, 4.9)) :: Vector3)).never_is_true()
+			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(0, 100, 0)) :: Vector3)).never_is_true()
 
 			zoneA:destroy()
 			zoneB:destroy()
@@ -1038,10 +1178,10 @@ return function(Tiniest: Tiniest)
 			Expect(zoneA:isPointInside(Vector3.new(0, -4, 4))).is_true()
 			Expect(zoneA:isPointInside(Vector3.new(0, 4.9, -4.9))).never_is_true()
 			Expect(zoneA:isPointInside(Vector3.new(100, 0, 0))).never_is_true()
-			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(0, -4, 0)))).is_true()
-			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(0, -4, 4)))).is_true()
-			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(0, 4.9, -4.9)))).never_is_true()
-			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(100, 0, 0)))).never_is_true()
+			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(0, -4, 0)) :: Vector3)).is_true()
+			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(0, -4, 4)) :: Vector3)).is_true()
+			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(0, 4.9, -4.9)) :: Vector3)).never_is_true()
+			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(100, 0, 0)) :: Vector3)).never_is_true()
 
 			zoneA:destroy()
 			zoneB:destroy()
@@ -1055,10 +1195,10 @@ return function(Tiniest: Tiniest)
 			Expect(zoneA:isPointInside(Vector3.new(4, -4, -4))).is_true()
 			Expect(zoneA:isPointInside(Vector3.new(0, 4.9, 4.9))).never_is_true()
 			Expect(zoneA:isPointInside(Vector3.new(-4.9, 4.9, -4.9))).never_is_true()
-			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(0, -4, 0)))).is_true()
-			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(4, -4, -4)))).is_true()
-			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(0, 4.9, 4.9)))).never_is_true()
-			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(-4.9, 4.9, -4.9)))).never_is_true()
+			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(0, -4, 0)) :: Vector3)).is_true()
+			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(4, -4, -4)) :: Vector3)).is_true()
+			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(0, 4.9, 4.9)) :: Vector3)).never_is_true()
+			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(-4.9, 4.9, -4.9)) :: Vector3)).never_is_true()
 
 			zoneA:destroy()
 			zoneB:destroy()
@@ -1074,10 +1214,10 @@ return function(Tiniest: Tiniest)
 			Expect(zoneA:isPointInside(Vector3.new(4.9, 4.9, 4.9))).is_true()
 			Expect(zoneA:isPointInside(Vector3.new(5.1, 0, 0))).never_is_true()
 			Expect(zoneA:isPointInside(Vector3.new(100, 0, 0))).never_is_true()
-			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.zero))).is_true()
-			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(4.9, 4.9, 4.9)))).is_true()
-			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(5.1, 0, 0)))).never_is_true()
-			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(100, 0, 0)))).never_is_true()
+			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.zero) :: Vector3)).is_true()
+			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(4.9, 4.9, 4.9)) :: Vector3)).is_true()
+			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(5.1, 0, 0)) :: Vector3)).never_is_true()
+			Expect(zoneB:isPointInside(rotation:PointToWorldSpace(Vector3.new(100, 0, 0)) :: Vector3)).never_is_true()
 
 			zoneA:destroy()
 			zoneB:destroy()
@@ -1103,7 +1243,7 @@ return function(Tiniest: Tiniest)
 					rng:NextNumber(-0.49, 0.49),
 					rng:NextNumber(-0.49, 0.49)
 				) * part.Size
-				if not zone:isPointInside(part.CFrame:PointToWorldSpace(localPoint)) then
+				if not zone:isPointInside(part.CFrame:PointToWorldSpace(localPoint) :: Vector3) then
 					misses += 1
 				end
 			end
@@ -1124,9 +1264,9 @@ return function(Tiniest: Tiniest)
 			})
 			local zone = Zone.fromPart(part)
 
-			Expect(zone:isPointInside(part.CFrame:PointToWorldSpace(Vector3.new(10.05, 0, 0)))).never_is_true()
-			Expect(zone:isPointInside(part.CFrame:PointToWorldSpace(Vector3.new(0, -5.05, 0)))).never_is_true()
-			Expect(zone:isPointInside(part.CFrame:PointToWorldSpace(Vector3.new(0, 0, 15.05)))).never_is_true()
+			Expect(zone:isPointInside(part.CFrame:PointToWorldSpace(Vector3.new(10.05, 0, 0)) :: Vector3)).never_is_true()
+			Expect(zone:isPointInside(part.CFrame:PointToWorldSpace(Vector3.new(0, -5.05, 0)) :: Vector3)).never_is_true()
+			Expect(zone:isPointInside(part.CFrame:PointToWorldSpace(Vector3.new(0, 0, 15.05)) :: Vector3)).never_is_true()
 
 			zone:destroy()
 			part:Destroy()
@@ -1170,7 +1310,121 @@ return function(Tiniest: Tiniest)
 		end)
 	end)
 
-	-- Zones are covered below.
+	Describe('Zone:destroy', function()
+		Test('Zones created right after others are destroyed reuse their storage.', function()
+			local zones, slots = {}, {}
+			for i = 1, 50 do
+				zones[i] = Zone.new({ cframe = CFrame.new(12000 + i * 20, 0, 13400), size = Vector3.one })
+				slots[(zones[i] :: any).slot] = true
+			end
+			for _, zone in zones do
+				zone:destroy()
+			end
+
+			local reused = 0
+			for i = 1, 50 do
+				zones[i] = Zone.new({ cframe = CFrame.new(12000 + i * 20, 0, 13400), size = Vector3.one })
+				if slots[(zones[i] :: any).slot] then
+					reused += 1
+				end
+			end
+			for _, zone in zones do
+				zone:destroy()
+			end
+			Expect(reused).is(50)
+		end)
+
+		Test('A late reference Size signal after destroy does not resize the zone that reused its storage.', function()
+			local part = CreatePart({ CFrame = CFrame.new(12000, 0, 13000), Size = Vector3.one * 4 })
+			local zone = Zone.fromPart(part, { autoSync = true })
+			QuickZone:rebuild()
+
+			part.Size = Vector3.one * 40
+			local slot = (zone :: any).slot
+			zone:destroy()
+			QuickZone:rebuild()
+			local reused = Zone.new({ cframe = CFrame.new(12000, 0, 13100), size = Vector3.one * 2 })
+			task.wait()
+
+			Expect((reused :: any).slot).is(slot)
+			Expect(reused:getSize()).is(Vector3.one * 2)
+
+			reused:destroy()
+			part:Destroy()
+		end)
+
+		Test('A zone created without a CFrame errors without breaking later tree updates.', function()
+			local ok = pcall(function()
+				Zone.new({ size = Vector3.one } :: any)
+			end)
+			Expect(ok).is(false)
+
+			local rebuilt, err = pcall(function()
+				QuickZone:rebuild()
+			end)
+			Expect(if rebuilt then true else err).is(true)
+
+			local position = Vector3.new(12000, 0, 13200)
+			local zone = Zone.new({ cframe = CFrame.new(position), size = Vector3.one * 4 })
+			QuickZone:rebuild()
+			Expect(table.find(QuickZone:getZonesAtPoint(position), zone)).never_is(nil)
+			zone:destroy()
+		end)
+
+		Test('Destroying a zone again while it is being destroyed does nothing.', function()
+			local fired = 0
+			local zone = Zone.new({ cframe = CFrame.identity, size = Vector3.one * 10 })
+			zone:onDestroy(function()
+				fired += 1
+				if fired == 1 then
+					zone:destroy()
+				end
+			end)
+			zone:destroy()
+			QuickZone:rebuild()
+
+			local positionA, positionB = Vector3.new(100, 0, 0), Vector3.new(-100, 0, 0)
+			local zoneA = Zone.new({ cframe = CFrame.new(positionA), size = Vector3.one * 10 })
+			local zoneB = Zone.new({ cframe = CFrame.new(positionB), size = Vector3.one * 10 })
+
+			Expect(zoneA:getPosition()).is(positionA)
+			Expect(zoneB:getPosition()).is(positionB)
+			zoneA:destroy()
+			Expect(zoneB:isPointInside(positionB)).is(true)
+			zoneB:destroy()
+			Expect(fired).is(1)
+		end)
+
+		Test('A callback during destroy cannot keep a destroyed zone auto-syncing.', function()
+			local part = CreatePart({ CFrame = CFrame.new(0, 3000, 0), Size = Vector3.one * 10 })
+			local zone = Zone.fromPart(part, { isDynamic = true, autoSync = true })
+			local slot = (zone :: any).slot
+			zone:onDestroy(function()
+				zone:setReference(part)
+			end)
+			zone:destroy()
+			local stillSyncing = Registry.autoSyncZones[slot] ~= nil
+
+			part.Size = Vector3.one * 20
+			part.CFrame = CFrame.new(0, 3100, 0)
+			task.wait() -- Deferred property signals
+			local resized = (ZoneShapes.shapeFilledHalfSizes[slot] :: Vector3?) ~= nil
+			local updated = pcall(QuickZone.update, QuickZone, 1)
+			local moved = (ZoneShapes.shapePositions[slot] :: Vector3?) ~= nil
+
+			Registry.autoSyncZones[slot] = nil
+			ZoneShapes.shapeFilledHalfSizes[slot] = nil
+			ZoneShapes.shapePositions[slot] = nil
+			part:Destroy()
+			QuickZone:rebuild()
+
+			Expect(stillSyncing).is(false)
+			Expect(resized).is(false)
+			Expect(updated).is(true)
+			Expect(moved).is(false)
+		end)
+	end)
+
 	Describe('Zones', function()
 		Test('Zones:contains only returns true for zones owned by this container.', function()
 			local parts = CreateParts(2)
@@ -1194,7 +1448,8 @@ return function(Tiniest: Tiniest)
 			'Zones:getZones, Zones:getReferences, Zones:iterZones, and Zones:iterReferences each yield every entry once.',
 			function()
 				local zoneCount = 0
-				local seenZones, seenReferences = {}, {}
+				local seenZones: { [Types.Zone]: number }, seenReferences: { [Attachment | BasePart | Bone]: number } =
+					{}, {}
 				local parts = CreateParts(3)
 				local zones = Zone.fromParts(parts)
 
@@ -1294,6 +1549,65 @@ return function(Tiniest: Tiniest)
 			zones:destroy()
 			partA:Destroy()
 			partB:Destroy()
+		end)
+
+		Test('A config of false counts as no config.', function()
+			local part = CreatePart()
+			local zones = Zone.fromParts({ part }, false :: any)
+
+			Expect(zones:isDynamic()).never_is_true()
+			zones:destroy()
+
+			local ok, zone = pcall(Zone.fromPart, part, false :: any)
+			local dynamic = ok and zone:isDynamic()
+			if ok then
+				zone:destroy()
+			end
+			part:Destroy()
+			Expect(ok).is_true()
+			Expect(dynamic).never_is_true()
+		end)
+
+		Test('A Zones that stops auto-syncing gives late zones dynamic and not syncing.', function()
+			local parentFolder = Instance.new('Folder')
+			parentFolder.Parent = workspace
+			local zones = Zone.fromChildren(parentFolder, { autoSync = true })
+			zones:setAutoSync(false)
+			Expect(zones:isDynamic()).is_true()
+
+			local part = CreatePart({ CFrame = CFrame.new(30, 0, 0) })
+			part.Parent = parentFolder
+			task.wait()
+
+			local late = zones:getZones()[1]
+			Expect(late:isDynamic()).is_true()
+			part.CFrame = CFrame.new(60, 0, 0)
+			QuickZone:update(1 / 10)
+			Expect(late:getPosition()).is(Vector3.new(30, 0, 0))
+
+			zones:destroy()
+			parentFolder:Destroy()
+		end)
+
+		Test('A Zones made static gives late zones static and not syncing.', function()
+			local parentFolder = Instance.new('Folder')
+			parentFolder.Parent = workspace
+			local zones = Zone.fromChildren(parentFolder, { autoSync = true })
+			zones:setDynamic(false)
+			Expect(zones:isDynamic()).never_is_true()
+
+			local part = CreatePart({ CFrame = CFrame.new(30, 0, 0) })
+			part.Parent = parentFolder
+			task.wait()
+
+			local late = zones:getZones()[1]
+			Expect(late:isDynamic()).never_is_true()
+			part.CFrame = CFrame.new(60, 0, 0)
+			QuickZone:update(1 / 10)
+			Expect(late:getPosition()).is(Vector3.new(30, 0, 0))
+
+			zones:destroy()
+			parentFolder:Destroy()
 		end)
 
 		Test('Zones:sync pulls every inner zone from its own reference.', function()

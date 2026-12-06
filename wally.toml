@@ -1,7 +1,7 @@
 [package]
 name = "ldgerrits/quickzone"
 description = "A high-performance, physics-free spatial query library for Roblox. Maintain 60 FPS with 1M+ zones."
-version = "1.5.1"
+version = "1.6.0-beta.1"
 registry = "https://github.com/UpliftGames/wally-index"
 realm = "shared"
 license = "MIT"
@@ -15,14 +15,19 @@ exclude = [
     "CONTRIBUTING.md",
     "moonwave.toml",
     "rokit.toml",
-    "stylua.toml",
+    ".stylua.toml",
     "selene.toml",
     "sourcemap.json",
     "package.json",
+    "package-lock.json",
+    "tsconfig.json",
+    "node_modules",
     "examples.project.json",
     "serve.project.json",
+    "sourcemap.project.json",
     "test.project.json",
     "build",
+    "scripts",
     "build.rbxl",
     "build.rbxl.lock",
     "examples",

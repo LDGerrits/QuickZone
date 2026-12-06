@@ -394,7 +394,7 @@ return function(Tiniest: Tiniest)
 	Describe('Group:iterEntities', function()
 		Test('Yields every member once.', function()
 			local count = 0
-			local seen = {}
+			local seen: { [BasePart]: number } = {}
 			local parts = CreateParts(3)
 			local group = Group.new({ entities = parts })
 
@@ -455,7 +455,7 @@ return function(Tiniest: Tiniest)
 		Test('Both HumanoidRootPart and player is in the group.', function()
 			local group = Group.players()
 
-			Expect(group:contains(character.HumanoidRootPart)).is_true()
+			Expect(group:contains((character :: any).HumanoidRootPart)).is_true()
 			Expect(group:contains(player)).is_true()
 			group:destroy()
 		end)
@@ -471,6 +471,50 @@ return function(Tiniest: Tiniest)
 
 			Expect(second:contains(player)).is_true()
 			second:destroy()
+		end)
+	end)
+
+	Describe('Managed groups', function()
+		Test('Refuse every manual change with a warning, and keep their members.', function()
+			local tag = 'QZ_MANAGED_REFUSAL'
+			local part = CreatePart()
+			CollectionService:AddTag(part, tag)
+			local outsider = CreatePart()
+
+			local cases: { { group: any, member: any } } = {
+				{ group = Group.fromTag(tag), member = part },
+				{ group = Group.players(), member = player },
+			}
+			for _, case in cases do
+				local group = case.group
+				local results: { any } = {}
+				local warnings = Util.captureWarnings(function()
+					results[#results + 1] = group:add(outsider)
+					results[#results + 1] = group:addBulk({ outsider })
+					results[#results + 1] = group:remove(case.member)
+					results[#results + 1] = group:removeBulk({ case.member })
+					results[#results + 1] = group:clear()
+					results[#results + 1] = group:setAutoClean(true)
+				end)
+
+				Expect(table.concat(warnings, ' | ')).is(table.concat({
+					'Cannot manually add to a Managed Group. Ignoring request.',
+					'Cannot manually addBulk to a Managed Group. Ignoring request.',
+					'Cannot manually remove from a Managed Group. Ignoring request.',
+					'Cannot manually removeBulk from a Managed Group. Ignoring request.',
+					'Cannot clear a Managed Group. Ignoring request.',
+					'Cannot set autoClean on a Managed Group. Ignoring request.',
+				}, ' | '))
+				for i = 1, 6 do
+					Expect(results[i] == group).is_true()
+				end
+				Expect(group:contains(case.member)).is_true()
+				Expect(group:contains(outsider)).never_is_true()
+				group:destroy()
+			end
+
+			part:Destroy()
+			outsider:Destroy()
 		end)
 	end)
 end

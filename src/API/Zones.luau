@@ -4,24 +4,27 @@
 
 	Zones manages multiple individual `Zone` objects as a single, unified entity. 
 	This allows you to create complex shapes and structures by combining multiple zones together. 
-	You can attach observers to a `Zones` instance, and they will be automatically attached to all contained zones. 
-	When a zone is added or removed from the `Zones` instance, observers will be updated accordingly.
+	Attaching a `Zones` to an observer attaches every zone in it. Zones added to or removed from it later are
+	attached and detached accordingly.
 ]=]
 
+local Wiring = require(script.Parent.Parent.Core.Wiring)
 local Types = require(script.Parent.Parent.Types)
+local Destroyed = require(script.Parent.Parent.Utils.Destroyed)
+local Snapshot = require(script.Parent.Parent.Utils.Snapshot)
+local SyncMode = require(script.Parent.Parent.Utils.SyncMode)
 
 local Zones = {}
 Zones.__index = Zones
 
 function Zones.new(config: { isDynamic: boolean?, autoSync: boolean?, metadata: any? }?): Types.Zones
-	local isDynamic = if config and config.isDynamic ~= nil then config.isDynamic else false
-	local metadata = if config then config.metadata else nil
-	local autoSync = if config and config.autoSync ~= nil then config.autoSync else false
+	local isDynamic = if config then not not config.isDynamic else false
+	local autoSync = if config then not not config.autoSync else false
 
 	local self: Types.InternalZones = setmetatable({
-		dynamic = isDynamic,
-		metadata = metadata,
-		autoSync = autoSync,
+		phase = 'alive',
+		syncMode = SyncMode.of(isDynamic, autoSync),
+		metadata = if config then config.metadata else nil,
 		zones = {} :: { [Types.Zone]: boolean },
 		observers = {} :: { [Types.Observer<any>]: boolean },
 		onDestroyObserverCleanups = {} :: { [Types.Observer<any>]: () -> () },
@@ -31,23 +34,28 @@ function Zones.new(config: { isDynamic: boolean?, autoSync: boolean?, metadata: 
 	return self
 end
 
---[=[ 
-	Attaches an Observer to all underlying zones.
-
-	@tag Chainable
-	@method attach
-	@within Zones
-	@param observer Observer
-	@return Zones
-]=]
 function Zones.attach(self: Types.InternalZones, observer: any): Types.Zones
-	if self.observers[observer] then
+	if not Destroyed.isDead(observer) then
+		observer:attach(self)
+	end
+	return self
+end
+
+function Zones.detach(self: Types.InternalZones, observer: any): Types.Zones
+	if not Destroyed.isDead(observer) then
+		observer:detach(self)
+	end
+	return self
+end
+
+function Zones._attachObserver(self: Types.InternalZones, observer: any): Types.Zones
+	if Destroyed.isDestroyed(self) or self.observers[observer] then
 		return self
 	end
 	self.observers[observer] = true
 
 	self.onDestroyObserverCleanups[observer] = observer:onDestroy(function()
-		self:detach(observer)
+		self:_detachObserver(observer)
 	end)
 
 	for zone, _ in self.zones do
@@ -57,26 +65,14 @@ function Zones.attach(self: Types.InternalZones, observer: any): Types.Zones
 	return self
 end
 
---[=[ 
-	Detaches an Observer from all underlying zones.
-
-	@tag Chainable
-	@method detach
-	@within Zones
-	@param observer Observer
-	@return Zones
-]=]
-function Zones.detach(self: Types.InternalZones, observer: any): Types.Zones
+function Zones._detachObserver(self: Types.InternalZones, observer: any): Types.Zones
 	if not self.observers[observer] then
 		return self
 	end
 	self.observers[observer] = nil
 
-	local cleanup = self.onDestroyObserverCleanups[observer]
-	if cleanup then
-		cleanup()
-		self.onDestroyObserverCleanups[observer] = nil
-	end
+	self.onDestroyObserverCleanups[observer]()
+	self.onDestroyObserverCleanups[observer] = nil
 
 	for zone, _ in self.zones do
 		observer:detach(zone)
@@ -86,7 +82,8 @@ function Zones.detach(self: Types.InternalZones, observer: any): Types.Zones
 end
 
 --[=[ 
-	Forces all dynamic underlying zones to recalculate their spatial geometry.
+	Syncs every underlying zone to its part, as `Zone:sync` does. Static zones force a rebuild of the
+	static tree, so prefer dynamic zones for parts that move often.
 
 	@tag Chainable
 	@method sync
@@ -94,9 +91,6 @@ end
 	@return Zones
 ]=]
 function Zones.sync(self: Types.InternalZones): Types.Zones
-	if not self.dynamic then
-		return self
-	end
 	for zone, _ in self.zones do
 		zone:sync()
 	end
@@ -126,7 +120,7 @@ end
 	@return boolean
 ]=]
 function Zones.isDynamic(self: Types.InternalZones): boolean
-	return self.dynamic
+	return self.syncMode ~= 'static'
 end
 
 --[=[ 
@@ -157,11 +151,8 @@ end
 	@return Zones
 ]=]
 function Zones.setAutoSync(self: Types.InternalZones, autoSync: boolean): Types.Zones
-	if self.autoSync == autoSync then
-		return self
-	end
-
-	self.autoSync = autoSync
+	autoSync = not not autoSync
+	self.syncMode = SyncMode.withAutoSync(self.syncMode, autoSync)
 
 	for zone, _ in self.zones do
 		zone:setAutoSync(autoSync)
@@ -184,11 +175,8 @@ end
 	@return Zones
 ]=]
 function Zones.setDynamic(self: Types.InternalZones, isDynamic: boolean): Types.Zones
-	if self.dynamic == isDynamic then
-		return self
-	end
-
-	self.dynamic = isDynamic
+	isDynamic = not not isDynamic
+	self.syncMode = SyncMode.withDynamic(self.syncMode, isDynamic)
 
 	for zone, _ in self.zones do
 		zone:setDynamic(isDynamic)
@@ -238,17 +226,18 @@ function Zones.contains(self: Types.InternalZones, zone: Types.Zone): boolean
 end
 
 --[=[
-	Returns a zero-allocation iterator for all Zones within this group.
+	Returns an iterator for all Zones within this group.
+	Safe to use while zones are added and removed: those removed before the loop reaches them
+	are skipped, those added are not visited. Finishing the loop lets the next one reuse its memory.
 
 	@method iterZones
 	@within Zones
 	@return () -> Zone?
 ]=]
 function Zones.iterZones(self: Types.InternalZones): () -> Types.Zone?
-	local currentZone = nil
+	local nextZone = Snapshot.keys(self.zones)
 	return function(): Types.Zone?
-		currentZone = next(self.zones, currentZone)
-		return currentZone
+		return (nextZone())
 	end
 end
 
@@ -271,7 +260,9 @@ function Zones.getReferences(self: Types.InternalZones): { BasePart | Attachment
 end
 
 --[=[
-	Returns a zero-allocation iterator for all references within this group of zones.
+	Returns an iterator for all references within this group of zones.
+	Safe to use while zones are added and removed: those removed before the loop reaches them
+	are skipped, those added are not visited. Finishing the loop lets the next one reuse its memory.
 	Yields both the reference and the specific Zone it belongs to.
 
 	@method iterReferences
@@ -279,18 +270,18 @@ end
 	@return () -> ((BasePart | Attachment | Bone)?, Zone?)
 ]=]
 function Zones.iterReferences(self: Types.InternalZones): () -> ((BasePart | Attachment | Bone)?, Types.Zone?)
-	local currentZone: Types.Zone?
+	local nextZone = Snapshot.keys(self.zones)
 
 	return function()
 		while true do
-			currentZone = next(self.zones, currentZone)
-			if not currentZone then
+			local zone = nextZone()
+			if not zone then
 				return nil, nil
 			end
 
-			local ref = (currentZone :: Types.Zone):getReference()
+			local ref = zone:getReference()
 			if ref then
-				return ref, currentZone
+				return ref, zone
 			end
 		end
 	end
@@ -305,23 +296,11 @@ end
 	@param callback () -> ()
 	@return () -> () -- Disconnect function
 ]=]
-function Zones.onDestroy(self: Types.InternalZones, callback: () -> ()): () -> ()
-	if not self.onDestroyCallbacks then
-		self.onDestroyCallbacks = {}
-	end
-
-	table.insert(self.onDestroyCallbacks :: any, callback)
-
-	return function()
-		local idx = table.find(self.onDestroyCallbacks :: any, callback)
-		if idx then
-			table.remove(self.onDestroyCallbacks :: any, idx)
-		end
-	end
-end
+Zones.onDestroy = Destroyed.connect
 
 --[=[ 
 	Cleans up the zones, removes them from the LBVH tree, and detaches all observers.
+	Destroying it again does nothing. Its other methods raise an error once it is destroyed.
 
 	:::caution Rebuild Request
 	Requests a rebuild of corresponding tree (batched per frame).
@@ -332,32 +311,37 @@ end
 	@within Zones
 ]=]
 function Zones.destroy(self: Types.InternalZones)
-	if self.onDestroyCallbacks then
-		for _, callback in self.onDestroyCallbacks do
-			task.spawn(callback)
+	if not Destroyed.begin(self) then
+		return
+	end
+
+	local zoneIds: { number } = {}
+	for zone in self.zones do
+		table.insert(zoneIds, zone:getId())
+	end
+
+	Wiring.destroyZones(zoneIds, function()
+		Destroyed.fireCallbacks(self.onDestroyCallbacks)
+
+		for _, cleanup in self.onDestroyObserverCleanups do
+			cleanup()
 		end
-		table.clear(self.onDestroyCallbacks)
-	end
 
-	for _, cleanup in self.onDestroyObserverCleanups do
-		cleanup()
-	end
-
-	for zone, cleanup in self.onDestroyZoneCleanups do
-		cleanup()
-		zone:destroy()
-	end
+		for zone, cleanup in self.onDestroyZoneCleanups do
+			cleanup()
+			zone:destroy()
+		end
+	end)
 
 	table.clear(self.zones)
 	table.clear(self.observers)
 	table.clear(self.onDestroyObserverCleanups)
 	table.clear(self.onDestroyZoneCleanups)
 
-	setmetatable(self :: any, nil)
+	Destroyed.finish(self)
 end
 
--- private
-function Zones.add(self: Types.InternalZones, zone: Types.Zone)
+function Zones._addZone(self: Types.InternalZones, zone: Types.Zone)
 	if self.zones[zone] then
 		return
 	end
@@ -366,18 +350,17 @@ function Zones.add(self: Types.InternalZones, zone: Types.Zone)
 		zone:setMetadata(self.metadata)
 	end
 
-	if self.dynamic and not zone:isDynamic() then
+	if self.syncMode ~= 'static' and not zone:isDynamic() then
 		zone:setDynamic(true)
 	end
-
-	if self.autoSync then
+	if self.syncMode == 'synced' then
 		zone:setAutoSync(true)
 	end
 
 	self.zones[zone] = true
 
 	self.onDestroyZoneCleanups[zone] = zone:onDestroy(function()
-		self:remove(zone)
+		self:_removeZone(zone)
 	end)
 
 	for observer, _ in self.observers do
@@ -385,22 +368,23 @@ function Zones.add(self: Types.InternalZones, zone: Types.Zone)
 	end
 end
 
--- private
-function Zones.remove(self: Types.InternalZones, zone: Types.Zone)
+function Zones._removeZone(self: Types.InternalZones, zone: Types.Zone)
 	if not self.zones[zone] then
 		return
 	end
 	self.zones[zone] = nil
 
-	local cleanup = self.onDestroyZoneCleanups[zone]
-	if cleanup then
-		cleanup()
-		self.onDestroyZoneCleanups[zone] = nil
-	end
+	self.onDestroyZoneCleanups[zone]()
+	self.onDestroyZoneCleanups[zone] = nil
 
 	for observer, _ in self.observers do
 		observer:detach(zone)
 	end
 end
+
+-- add() and remove() were never meant to be public methods,
+-- but we should keep backwards compatibility for the people who are using it.
+Zones.add = Zones._addZone
+Zones.remove = Zones._removeZone
 
 return Zones

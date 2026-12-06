@@ -11,6 +11,12 @@
 			"Test": {
 				"$path": "tests"
 			}
+		},
+		"Workspace": {
+			"$className": "Workspace",
+			"$properties": {
+				"SignalBehavior": "Deferred"
+			}
 		}
 	}
 }

@@ -54,6 +54,8 @@ Tests should be run in an empty Roblox place.
    ```
 2. In Roblox Studio, connect to the Rojo server and start a play test with a player. Test results will automatically output to the Studio console.
 
+The test place sets `Workspace.SignalBehavior` to Deferred, which new places use. A change to an instance only reaches a signal handler once the test yields, so tests that change instances call `Util.flush()` before they look at the result. Setting the property to Immediate in Studio runs the same tests with Immediate signals, and both should pass.
+
 ### 4. Code Quality and Formatting
 
 QuickZone uses Selene for linting and StyLua for code formatting:

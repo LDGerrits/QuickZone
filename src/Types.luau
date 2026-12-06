@@ -18,15 +18,14 @@ export type ShapeType = 'Block' | 'Ball' | 'Cylinder' | 'Wedge' | 'CornerWedge' 
 	.CFrame CFrame?
 	.Transform: CFrame?
 	.GetPivot ((any) -> CFrame)?
-	A custom table that mimics the spatial properties of a Roblox Instance.
+	A custom table that mimics the spatial properties of a Roblox Instance. It needs one of these fields.
 ]=]
-export type EntityTable = {
-	Position: Vector3?,
-	WorldPosition: Vector3?,
-	CFrame: CFrame?,
-	Transform: CFrame?,
-	GetPivot: ((self: any) -> CFrame)?,
-}
+export type EntityTable =
+	{ Position: Vector3 }
+	| { WorldPosition: Vector3 }
+	| { CFrame: CFrame }
+	| { Transform: CFrame }
+	| { GetPivot: (self: any) -> CFrame }
 
 --[=[
 	@type Entity Player | BasePart | Model | Camera | Attachment | Bone | EntityTable
@@ -34,41 +33,62 @@ export type EntityTable = {
 ]=]
 export type Entity = Player | BasePart | Model | Camera | Attachment | Bone | EntityTable
 
-export type BoundingVolume = {
-	position: Vector3,
-	cframe: CFrame,
-	halfSize: Vector3,
-	type: ShapeType,
-	radiusSq: number?,
-	start: Vector3?,
-	axis: Vector3?,
-	axisLength: number?,
-}
+export type Phase = 'alive' | 'destroying' | 'dead'
 
-export type Node = {
-	min: Vector3,
-	max: Vector3,
-	id: number,
-	skipIndex: number,
+export type Destroyable = { phase: Phase?, onDestroyCallbacks: { () -> () }? }
+
+export type SyncMode = 'static' | 'dynamic' | 'synced'
+
+export type TreeUpdate = 'none' | 'refit' | 'rebuild'
+
+export type LeafBoxes = {
+	min: { [number]: Vector3 },
+	max: { [number]: Vector3 },
+	centers: { [number]: Vector3 },
+	halfSizes: { [number]: Vector3 },
 }
 
 export type Tree = {
-	nodes: { Node },
+	buffer: buffer,
 	count: number,
+	cost: number,
+	refitSkips: number,
+	pendingUpdate: TreeUpdate,
+}
+
+export type ChangeSlot = {
+	version: number,
+	all: boolean,
+	tree: Tree,
+}
+
+export type ZoneChanges = {
+	boxesMin: { Vector3 },
+	boxesMax: { Vector3 },
+	boxCount: number,
+	all: boolean,
+	boxLimit: number,
+	history: { ChangeSlot },
 }
 
 export type EntityData = {
 	activeObserverMemberships: { [number]: number },
-	lastPosition: Vector3,
 	strategy: number,
+	groups: { [number]: true },
+	dropped: boolean,
+	linkedObservers: { [number]: true }?,
 	precisionSq: number,
 	updateRate: number,
 	bucketIndex: number,
-	staticVersion: number,
-	dynamicVersion: number,
-	logicVersion: number,
 	needsStatic: boolean,
 	needsDynamic: boolean,
+	logicVersion: number,
+	lastPosition: Vector3,
+	staticVersion: number,
+	dynamicVersion: number,
+	clearCenter: Vector3,
+	clearRadius: number,
+	soleObserver: number?,
 }
 
 export type Group<T = any> = {
@@ -87,25 +107,20 @@ export type Group<T = any> = {
 	destroy: (self: Group<T>) -> (),
 }
 
-export type InternalGroup<T = any> = Group<T> & {
-	_add: (self: Group<T>, entity: T) -> Group<T>,
-	_addBulk: (self: Group<T>, entities: { T }) -> Group<T>,
-	_remove: (self: Group<T>, entity: T) -> Group<T>,
-	_removeBulk: (self: Group<T>, entities: { T }) -> Group<T>,
-	_clear: (self: Group<T>) -> Group<T>,
+export type InternalGroup<T = any> = Group<T> & Destroyable & {
 	id: number,
-	entities: { T },
-	entityIndices: { [any]: number },
-	isManaged: boolean?,
+	subscribers: { [number]: true },
+	members: { Entity },
+	memberIndices: { [Entity]: number },
 	autoClean: boolean,
-	onDestroyCallbacks: { () -> () }?,
+	removalWatches: { [Instance]: RBXScriptConnection },
 }
 
 export type GroupClass = {
-	new: <T>(config: {
-		entities: { T }?,
+	new: (config: {
+		entities: { any }?,
 		autoClean: boolean?,
-	}?) -> Group<T>,
+	}?) -> Group<any>,
 	fromTag: (tag: string) -> Group<Entity>,
 	players: () -> Group<Player>,
 	localPlayer: () -> Group<Player>,
@@ -137,17 +152,17 @@ export type Zone = {
 	destroy: (self: Zone) -> (),
 }
 
-export type InternalZone = Zone & {
+export type InternalZone = Zone & Destroyable & {
 	attach: (self: Zone, observer: any) -> Zone,
 	detach: (self: Zone, observer: any) -> Zone,
 
 	id: number,
+	slot: number,
+	meshRequested: true?,
 	reference: (Attachment | BasePart | Bone)?,
-	dynamic: boolean,
 	metadata: any?,
-	autoSync: boolean,
+	autoSync: true?,
 	syncConnections: { RBXScriptConnection }?,
-	onDestroyCallbacks: { () -> () }?,
 }
 
 export type Zones = {
@@ -168,21 +183,25 @@ export type Zones = {
 	destroy: (self: Zones) -> (),
 }
 
-export type InternalZones = Zones & {
+export type InternalZones = Zones & Destroyable & {
 	attach: (self: Zones, observer: any) -> Zones,
 	detach: (self: Zones, observer: any) -> Zones,
+	_attachObserver: (self: Zones, observer: any) -> Zones,
+	_detachObserver: (self: Zones, observer: any) -> Zones,
 
-	autoSync: boolean?,
-	dynamic: boolean,
+	syncMode: SyncMode,
 	metadata: any?,
-	zones: { [any]: boolean },
+	zones: { [Zone]: boolean },
 	observers: { [any]: boolean },
-	onDestroyCallbacks: { () -> () }?,
 	onDestroyObserverCleanups: { [any]: () -> () },
 	onDestroyZoneCleanups: { [any]: () -> () },
+	_addZone: (self: InternalZones, zone: Zone) -> (),
+	_removeZone: (self: InternalZones, zone: Zone) -> (),
 	add: (self: InternalZones, zone: Zone) -> (),
 	remove: (self: InternalZones, zone: Zone) -> (),
 }
+
+export type PartsConfig = { isDynamic: boolean?, metadata: any?, autoSync: boolean? }
 
 export type ZoneClass = {
 	new: (
@@ -238,40 +257,40 @@ export type Observer<T = any> = {
 	getPlayersInside: (self: Observer<T>) -> { Player },
 	getZoneOfEntity: (self: Observer<T>, entity: T) -> Zone?,
 	getZoneOfPlayer: (self: Observer<T>, player: Player) -> Zone?,
-	getEntitiesInZone: (self: Observer<T>, zone: Zone) -> { T },
-	getPlayersInZone: (self: Observer<T>, zone: Zone) -> { Player },
+	getEntitiesInZone: (self: Observer<T>, zone: Zone | Zones) -> { T },
+	getPlayersInZone: (self: Observer<T>, zone: Zone | Zones) -> { Player },
 
 	iterZones: (self: Observer<T>) -> () -> Zone?,
 	iterGroups: (self: Observer<T>) -> () -> Group<T>?,
 	iterEntitiesInside: (self: Observer<T>) -> () -> (T?, Zone?),
 	iterPlayersInside: (self: Observer<T>) -> () -> (Player?, Zone?),
-	iterEntitiesInZone: (self: Observer<T>, zone: Zone) -> () -> T?,
-	iterPlayersInZone: (self: Observer<T>, zone: Zone) -> () -> Player?,
+	iterEntitiesInZone: (self: Observer<T>, zone: Zone | Zones) -> () -> T?,
+	iterPlayersInZone: (self: Observer<T>, zone: Zone | Zones) -> () -> Player?,
 
-	observe: (self: Observer<T>, callback: (T, Zone) -> (() -> ())?) -> () -> (),
-	observePlayer: (self: Observer<T>, callback: (Player, Zone) -> (() -> ())?) -> () -> (),
-	observeLocalPlayer: (self: Observer<T>, callback: (Zone) -> (() -> ())?) -> () -> (),
-	observeGroup: (self: Observer<T>, callback: (Group<T>, Zone) -> (() -> ())?) -> () -> (),
-	onEnter: (self: Observer<T>, callback: (T, Zone) -> ()) -> () -> (),
-	onExit: (self: Observer<T>, callback: (T, Zone) -> ()) -> () -> (),
-	onPlayerEnter: (self: Observer<T>, callback: (Player, Zone) -> ()) -> () -> (),
-	onPlayerExit: (self: Observer<T>, callback: (Player, Zone) -> ()) -> () -> (),
-	onLocalPlayerEnter: (self: Observer<T>, callback: (Zone) -> ()) -> () -> (),
-	onLocalPlayerExit: (self: Observer<T>, callback: (Zone) -> ()) -> () -> (),
-	onGroupEnter: (self: Observer<T>, callback: (Group<T>, Zone) -> ()) -> () -> (),
-	onGroupExit: (self: Observer<T>, callback: (Group<T>, Zone) -> ()) -> () -> (),
-	onTransition: (self: Observer<T>, callback: (T, Zone) -> ()) -> () -> (),
-	onPlayerTransition: (self: Observer<T>, callback: (Player, Zone) -> ()) -> () -> (),
-	onLocalPlayerTransition: (self: Observer<T>, callback: (Zone) -> ()) -> () -> (),
+	observe: (self: Observer<T>, callback: (T, Zone, Entity) -> ...(() -> ())?) -> () -> (),
+	observePlayer: (self: Observer<T>, callback: (Player, Zone, Entity) -> ...(() -> ())?) -> () -> (),
+	observeLocalPlayer: (self: Observer<T>, callback: (Zone, Entity) -> ...(() -> ())?) -> () -> (),
+	observeGroup: (self: Observer<T>, callback: (Group<T>, Zone, Entity) -> ...(() -> ())?) -> () -> (),
+	onEnter: (self: Observer<T>, callback: (T, Zone, Entity) -> ()) -> () -> (),
+	onExit: (self: Observer<T>, callback: (T, Zone, Entity) -> ()) -> () -> (),
+	onPlayerEnter: (self: Observer<T>, callback: (Player, Zone, Entity) -> ()) -> () -> (),
+	onPlayerExit: (self: Observer<T>, callback: (Player, Zone, Entity) -> ()) -> () -> (),
+	onLocalPlayerEnter: (self: Observer<T>, callback: (Zone, Entity) -> ()) -> () -> (),
+	onLocalPlayerExit: (self: Observer<T>, callback: (Zone, Entity) -> ()) -> () -> (),
+	onGroupEnter: (self: Observer<T>, callback: (Group<T>, Zone, Entity) -> ()) -> () -> (),
+	onGroupExit: (self: Observer<T>, callback: (Group<T>, Zone, Entity) -> ()) -> () -> (),
+	onTransition: (self: Observer<T>, callback: (T, Zone, Entity) -> ()) -> () -> (),
+	onPlayerTransition: (self: Observer<T>, callback: (Player, Zone, Entity) -> ()) -> () -> (),
+	onLocalPlayerTransition: (self: Observer<T>, callback: (Zone, Entity) -> ()) -> () -> (),
 
 	onDestroy: (self: Observer<T>, callback: () -> ()) -> () -> (),
 	destroy: (self: Observer<T>) -> (),
 }
 
 export type ObserverClass = {
-	new: <T>(
+	new: (
 		config: {
-			groups: { Group<T> }?,
+			groups: { Group<any> }?,
 			zones: { Zone | Zones }?,
 			priority: number?,
 			updateRate: number?,
@@ -279,13 +298,29 @@ export type ObserverClass = {
 			enabled: boolean?,
 			safety: boolean?,
 		}?
-	) -> Observer<T>,
+	) -> Observer<any>,
 }
 
-export type InternalObserver<T = any> = Observer<T> & {
+export type InternalObserver<T = any> = Observer<T> & Destroyable & {
 	id: number,
-	onDestroyCallbacks: { () -> () }?,
+	priority: number,
+	updateRate: number,
+	precisionSq: number,
+	enabled: boolean,
+	safety: boolean,
+	staticZoneCount: number,
+	dynamicZoneCount: number,
+	tracked: { [Entity]: number },
+	enteredCallbacks: { ObserverCallback },
+	exitedCallbacks: { ObserverCallback },
+	transitionedCallbacks: { ObserverCallback },
+	trackers: { Tracker }?,
+	hasAttached: boolean,
+	hasSubscribed: boolean,
 }
+
+export type ObserverCallback = (any, Zone, Entity) -> ()
+export type Tracker = (entity: Entity?, destroyedGroupId: number?) -> ()
 
 export type QuickZone = {
 	Zone: ZoneClass,
@@ -299,7 +334,7 @@ export type QuickZone = {
 	setEnabled: (self: QuickZone, enabled: boolean) -> QuickZone,
 	setAutoSyncRate: (self: QuickZone, hz: number) -> QuickZone,
 	rebuild: (self: QuickZone) -> QuickZone,
-	update: (self: QuickZone, dt: number) -> QuickZone,
+	update: (self: QuickZone, dt: number?) -> QuickZone,
 	setFrameBudget: (self: QuickZone, ms: number) -> QuickZone,
 	setReference: (self: QuickZone, entity: Entity, reference: any?) -> QuickZone,
 	visualize: (self: QuickZone, enabled: boolean) -> QuickZone,
