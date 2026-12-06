@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Fails when a class does an ordered Core operation itself. Operations that take several steps in a set order
-# belong to Core/Groups, Core/Wiring and Core/GroupPresence, so a class that looks right on its own can't skip a step.
-# Classes may still read Core tables and make single-owner calls (Callbacks.connect, ZoneShapes.setCFrame, ...), and
+# Fails when a module in API does an ordered Core operation itself. Operations that take several steps in a set order
+# belong to Core/Groups, Core/Wiring and Core/GroupPresence, so a module in API that looks right on its own can't skip a step.
+# API modules may still read Core tables and make single-owner calls (Callbacks.connect, ZoneShapes.setCFrame, ...), and
 # a setter may write its own field and then call Routing.recheckAll or Routing.rerouteObserver.
 # It also fails when a module writes a field of entity, group, observer or Registry state that another module owns
 set -euo pipefail
@@ -37,8 +37,8 @@ check() {
 	fi
 }
 
-check "Classes must leave these operations to Core/Groups, Core/Wiring and Core/GroupPresence" \
-	"$pattern" src/Classes/*.luau
+check "API modules must leave these operations to Core/Groups, Core/Wiring and Core/GroupPresence" \
+	"$pattern" src/API/*.luau
 
 # Whether a group brings an entity into an observer is Memberships.bringsIn; Routing caches its answers
 check "Ask Memberships.bringsIn, isSubscribed or Links.subscribes instead of reading a group's subscribers" \
