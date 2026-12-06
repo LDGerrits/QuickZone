@@ -1,6 +1,6 @@
 --!strict
 
--- Warns once about each config key a constructor does not know, naming the likely one or listing the valid ones.
+-- Warns once per call site about each config key a constructor does not know, naming the likely one or listing the valid ones.
 
 local Log = require(script.Parent.Log)
 
@@ -28,7 +28,8 @@ function Options.warnUnknown(functionName: string, config: any, valid: { string 
 		if table.find(valid, key) then
 			continue
 		end
-		local id = `{functionName}:{key}`
+		local source, line = debug.info(3, 'sl')
+		local id = `{functionName}:{if type(key) == 'string' then key else 'array'}:{source}:{line}`
 		if warned[id] then
 			continue
 		end
@@ -41,7 +42,7 @@ function Options.warnUnknown(functionName: string, config: any, valid: { string 
 				functionName,
 				table.concat(valid, ', ')
 			)
-			return
+			continue
 		end
 		local suggestion = suggest(key, valid)
 		if suggestion then

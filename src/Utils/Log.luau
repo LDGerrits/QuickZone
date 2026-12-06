@@ -37,7 +37,7 @@ function Log.describe(value: any): string
 	elseif typeof(value) == 'Instance' then
 		return `the {value.ClassName} '{value.Name}'`
 	elseif type(value) == 'table' then
-		return if value[1] ~= nil then 'an array' else 'a table'
+		return if rawget(value, 1) ~= nil then 'an array' else 'a table'
 	end
 	return `{typeof(value)} {tostring(value)}`
 end

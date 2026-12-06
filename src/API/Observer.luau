@@ -42,11 +42,13 @@ end
 
 local function describe(value: any): string
 	local class = type(value) == 'table' and getmetatable(value)
-	if class == Zone then
+	if Destroyed.isDestroyed(value) then
+		return 'a destroyed object'
+	elseif class == Zone then
 		return 'a Zone'
 	elseif class == Zones then
 		return 'a Zones'
-	elseif type(value) == 'table' and type(value.id) == 'number' then
+	elseif type(value) == 'table' and type(rawget(value, 'id')) == 'number' then
 		if Registry.groups[value.id] == value then
 			return 'a Group'
 		elseif Registry.observers[value.id] == value then
@@ -124,7 +126,7 @@ local function isPlainTable(value: any): boolean
 end
 
 local function checkList(option: string, list: any, expected: string)
-	if list ~= nil and not isPlainTable(list) then
+	if list and not isPlainTable(list) then
 		Log.fatal(
 			'Observer.new expects `%s` to be an array of %s, got %s. Write it as %s = { ... }.',
 			nil,

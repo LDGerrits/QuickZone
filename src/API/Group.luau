@@ -74,7 +74,7 @@ function Group.new(config: {
 		Log.fatal('Group.new expects a config table like { entities = { ... } }, got %s.', nil, Log.describe(config))
 	end
 	Options.warnUnknown('Group.new', config, OPTIONS)
-	if config and config.entities ~= nil then
+	if config and config.entities then
 		checkEntityList('Group.new `entities`', config.entities, 'group:add(entity)')
 	end
 

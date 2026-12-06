@@ -2969,6 +2969,52 @@ return function(Tiniest: Tiniest)
 			end)
 		end)
 
+		Test('Each call site of an unknown option is told once.', function()
+			withCleanup(function(track)
+				local warnings = Util.captureWarnings(function()
+					track(Group.new({ unknownSiteA = true } :: any))
+					track(Group.new({ unknownSiteA = true } :: any))
+				end)
+				Expect(#warnings).is(2)
+			end)
+		end)
+
+		Test('An array given as options does not hide the other unknown options.', function()
+			withCleanup(function(track)
+				local part = track(Util.createPart())
+				local short: any, long: any = { part }, { part, part }
+				short.entites, long.entites = {}, {}
+				local warnings = Util.captureWarnings(function()
+					for _, config in { short, long } do
+						track(Group.new(config))
+					end
+				end)
+				local text = table.concat(warnings, '\n')
+				Expect(
+					string.find(text, "unknown option 'entites'. Its options are: entities, autoClean.", 1, true) ~= nil
+				).is(true)
+				Expect(#warnings).is(2)
+			end)
+		end)
+
+		Test('False for zones, groups or entities means none, as before.', function()
+			withCleanup(function(track)
+				track(Observer.new({ zones = false :: any, groups = false :: any }))
+				track(Group.new({ entities = false :: any }))
+			end)
+		end)
+
+		Test('A destroyed zone is called destroyed.', function()
+			withCleanup(function()
+				local zone = Zone.new(cube(Vector3.new(-48000, 0, 40000)))
+				zone:destroy()
+				local message = errorOf(function()
+					Observer.new({ zones = { zone } })
+				end)
+				Expect(string.find(message, 'at zones[1], got a destroyed object', 1, true) ~= nil).is(true)
+			end)
+		end)
+
 		Test('A false config counts as no config.', function()
 			withCleanup(function(track)
 				local warnings = Util.captureWarnings(function()
