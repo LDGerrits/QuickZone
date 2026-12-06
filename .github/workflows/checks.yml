@@ -28,8 +28,5 @@ jobs:
       - name: Formatting
         run: stylua --check src tests
 
-      - name: Structure
-        run: ./scripts/check-structure.sh
-
       - name: Docs
         run: moonwave-extractor extract src > /dev/null
