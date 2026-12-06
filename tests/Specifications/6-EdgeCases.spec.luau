@@ -1068,7 +1068,6 @@ return function(Tiniest: Tiniest)
 				Expect(ball:isPointInside(ballCenter + ball:getCFrame().RightVector * 2.1)).is(false)
 				Expect(cylinder:isPointInside(cylinderCFrame * Vector3.new(4.9, 0, 0))).is_true()
 				Expect(cylinder:isPointInside(cylinderCFrame * Vector3.new(0, 0, 2.1))).is(false)
-				-- 4 by 10 by 6 is 6 across
 				Expect(zones[4]:isPointInside(uneven * Vector3.new(1.9, 2.9, 0))).is_true()
 				Expect(zones[4]:isPointInside(uneven * Vector3.new(0, 3.5, 0))).is(false)
 				Expect(zones[4]:isPointInside(uneven * Vector3.new(0, 0, 3.5))).is(false)

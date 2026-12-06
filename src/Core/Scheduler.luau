@@ -73,7 +73,6 @@ local staticStamp, fullStamp = -1, -1
 local stampedLogic, stampedStatic, stampedDynamic = -2, -2, -2
 local nextBucketIndex = 1
 local bucketLastProcessedIndex = {} :: { [number]: number }
--- Checks each bucket is owed. A new bucket starts at one, so it is checked on its first update
 local bucketCredit = {} :: { [number]: number }
 local BUDGET_CHECK = 32
 local NOWHERE = Vector3.new(0 / 0, 0 / 0, 0 / 0)
@@ -196,7 +195,6 @@ local function runTick(dt: number)
 		autoSyncTimer += dt
 
 		if autoSyncTimer >= syncInterval then
-			-- Keep the time past the interval, but don't catch up after a long frame
 			local rest = autoSyncTimer - syncInterval
 			autoSyncTimer = if rest < syncInterval then rest else 0
 
@@ -240,7 +238,6 @@ local function runTick(dt: number)
 		stampedLogic, stampedStatic, stampedDynamic = logicVersion, staticVersion, dynamicVersion
 	end
 
-	-- Every bucket earns its checks here, also one the frame budget keeps this update from reaching
 	if dt > 0 then
 		for _, rate in bucketList do
 			local totalEntities = #buckets[rate]
@@ -265,12 +262,10 @@ local function runTick(dt: number)
 			continue
 		end
 
-		-- An update with no time passed still checks one, and leaves the credit alone
 		local workQuota = 1
 		if dt > 0 then
 			local credit = bucketCredit[rate]
 			workQuota = if credit >= totalEntities then totalEntities else math.floor(credit)
-			-- A bucket a whole pass behind drops the rest; an infinite rate does too
 			local rest = credit - workQuota
 			bucketCredit[rate] = if rest < totalEntities then rest else 0
 		end
@@ -356,8 +351,8 @@ local function runTick(dt: number)
 						local dy = position.Y - lastPosition.Y
 						local dz = position.Z - lastPosition.Z
 
-						-- A NaN position counts as moved, so the entity leaves its zone instead of keeping it forever
-						shouldCheck = not ((dx * dx + dy * dy + dz * dz) < data.precisionSq)
+						local distanceSq = dx * dx + dy * dy + dz * dz
+						shouldCheck = distanceSq >= data.precisionSq or distanceSq ~= distanceSq
 					end
 				end
 
@@ -592,7 +587,6 @@ local tickCallbackDepth = 0
 local warnedYield = false
 
 function Scheduler.update(dt: number?)
-	-- A tick whose thread was killed, by a script timeout or task.cancel, never comes back to clear tickThread
 	if tickThread and coroutine.status(tickThread) == 'dead' then
 		tickThread = nil
 		warnedYield = false

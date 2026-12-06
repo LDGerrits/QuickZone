@@ -276,7 +276,6 @@ local CHANGES_INSTANCES_LATE: { [string]: true } = {
 }
 
 local function reconcile(world: World, container: ContainerModel)
-	-- A callback may not yield, so what it changed is looked at once it is over
 	if container.destroyed or world.callbackDepth > 0 then
 		return
 	end
@@ -440,7 +439,6 @@ local function connectObserver(world: World, model: ObserverModel)
 			'disconnectScopes',
 		}
 		if DEFERRED_SIGNALS then
-			-- Their effect on groups and containers comes once the update is over, which this model can't expect
 			local kept = {}
 			for _, candidate in names do
 				if not CHANGES_INSTANCES_LATE[candidate] then
@@ -2005,7 +2003,6 @@ return function(Tiniest: Tiniest)
 			function()
 				QuickZone:setFrameBudget(1000)
 				local failures = {}
-				-- The model steps QuickZone itself, and waits for signals in between, where a frame would tick it
 				QuickZone:setEnabled(false)
 				for seed = 1, 20 do
 					local failure = run(seed, 120)

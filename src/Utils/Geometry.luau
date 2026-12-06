@@ -113,7 +113,6 @@ function Geometry.isPointInShape(
 		local localPoint: Vector3 = vector.abs(toObjectSpace(point, position, right, up, back) :: any) :: any
 		return vector.min(localPoint :: any, halfSize :: any) :: any == localPoint
 	elseif shapeType == CYLINDER_SHAPE_VALUE then
-		-- Axis along X; no multiply by the length, which is NaN when infinite
 		local localPoint = toObjectSpace(point, position, right, up, back)
 		local radius = halfSize.Y
 		return math.abs(localPoint.X) <= halfSize.X

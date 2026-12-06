@@ -1218,22 +1218,26 @@ return function(Tiniest: Tiniest)
 			end
 			local zone = Zone.new({ cframe = CFrame.new(position), size = Vector3.one * 10 })
 			local group = Group.new({ entities = entities, autoClean = false })
-			local observer = Observer.new({ zones = { zone }, groups = { group }, updateRate = 1.5, safety = false })
+			local slowRateOfNoOtherTest, fastRateOfNoOtherTest = 1.5, 777
+			local observer = Observer.new({
+				zones = { zone },
+				groups = { group },
+				updateRate = slowRateOfNoOtherTest,
+				safety = false,
+			})
 			QuickZone:setFrameBudget(1000)
 
-			-- 1.5 checks a second over three sixtieths of a second covers one of the ten. Rates no other test uses, so
-			-- no other entity shares their bucket
 			for _ = 1, 3 do
 				QuickZone:update(1 / 60)
 			end
 			local slow = #observer:getEntitiesInside()
-			Expect(observer:setUpdateRate(777)).is(observer)
+			Expect(observer:setUpdateRate(fastRateOfNoOtherTest)).is(observer)
 			QuickZone:update(1 / 60)
 			local fast = #observer:getEntitiesInside()
 			QuickZone:setFrameBudget(1)
 
 			Expect(slow).is(1)
-			Expect(observer:getUpdateRate()).is(777)
+			Expect(observer:getUpdateRate()).is(fastRateOfNoOtherTest)
 			Expect(fast).is(10)
 
 			observer:destroy()

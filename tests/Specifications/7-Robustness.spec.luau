@@ -2383,8 +2383,8 @@ return function(Tiniest: Tiniest)
 
 	Describe('Timing', function()
 		Test('A few entities are checked at their update rate, not once every update.', function()
-			-- Over 64 updates of 1/64 s: one check at once, then the rate's share. No other test uses these rates
-			for rate, checks in { [7.5] = 8, [48.5] = 49 } do
+			local checksAtRatesOfNoOtherTest = { [7.5] = 8, [48.5] = 49 }
+			for rate, checks in checksAtRatesOfNoOtherTest do
 				withCleanup(function(track)
 					local position = Vector3.new(-48700, 0, 41000)
 					local reads = 0
@@ -2416,8 +2416,8 @@ return function(Tiniest: Tiniest)
 				local position = Vector3.new(-48750, 0, 41000)
 				local zone = track(Zone.new(cube(position + AWAY)))
 				local reads = {}
-				-- Two buckets, and a budget that only ever reaches one of them per update
-				for i, rate in { 9.5, 11.5 } do
+				local ratesOfNoOtherTest = { 9.5, 11.5 }
+				for i, rate in ratesOfNoOtherTest do
 					reads[i] = 0
 					local entity: any = setmetatable({}, {
 						__index = function(_, key): any
@@ -2670,8 +2670,6 @@ return function(Tiniest: Tiniest)
 		Test('An entity near a block with skewed axes is checked before it can reach the block.', function()
 			withCleanup(function(track)
 				local position = Vector3.new(-49600, 0, 41000)
-				-- Axes no longer than unit length that aren't square to each other, and a start outside the block but
-				-- inside its box, from which a step within the room a check would give it reaches the block
 				local right = Vector3.new(0.64, -0.6, 0.48)
 				local up = Vector3.new(-0.07, -0.45, -0.89)
 				local back = Vector3.new(-0.45, 0.77, -0.45)
@@ -2718,7 +2716,6 @@ return function(Tiniest: Tiniest)
 				withCleanup(function(track)
 					-- Near the origin, where floats resolve the 2e-3 studs this turns on
 					local position = Vector3.new(-1500, 500, -1500)
-					-- Unit axes whose dots are all 9.9e-5, half turned about (1, 1, 1)
 					local skew = 9.9e-5
 					local alpha = math.sqrt(1 - skew)
 					local common = 2 * alpha / 3 + (math.sqrt(alpha * alpha + 3 * skew) - alpha) / 3
@@ -2739,9 +2736,7 @@ return function(Tiniest: Tiniest)
 						up.Z,
 						back.Z
 					)
-					-- The direction of the block's corner: its points in the block's own space are this times a number
 					local corner = (up:Cross(back) + back:Cross(right) + right:Cross(up)) / right:Dot(up:Cross(back))
-					-- 32 studs outside every face, as far as a clear cube reaches, and a hair inside the nearest corner
 					local start = position + corner * 132
 					local goal = position + corner * (100 - 1e-4)
 					local entity = { Position = start + Vector3.new(0.2, 0, 0) }

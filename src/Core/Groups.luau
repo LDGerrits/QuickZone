@@ -68,7 +68,6 @@ local function removeEntity(groupId: number, entity: Types.Entity)
 	end
 end
 
--- A player's root in a group that holds the player is looked after by their tracker
 local function isTrackedRoot(groupId: number, entity: Types.Entity): boolean
 	local reference = References.entityToReference[entity]
 	local state = if isPlayer(reference) then tracked[reference] else nil
@@ -151,14 +150,12 @@ local function trackPlayer(player: Player, groupIds: { [number]: true }): Tracke
 			References.release(player, hrp)
 
 			for groupId in table.clone(state.groupIds) do
-				-- A callback may have brought the same root back, into these groups too
 				if state.hrp == hrp then
 					break
 				end
 				removeEntity(groupId, hrp)
 			end
 
-			-- In a group it was added to directly, it leaves as the player and is then an ordinary part
 			local data = Entities.entityData[hrp]
 			if data and state.hrp ~= hrp then
 				Occupancy.exitAll(hrp, data)
@@ -192,16 +189,13 @@ local function trackPlayer(player: Player, groupIds: { [number]: true }): Tracke
 
 		local hrp = character:FindFirstChild('HumanoidRootPart')
 
-		-- A character can be assigned before it is in the world; its AncestryChanged brings it back here
 		if hrp and hrp:IsA('BasePart') and hrp ~= state.hrp and hrp:IsDescendantOf(workspace) then
 			clearHrp()
 
-			-- Already in a group of its own, it leaves as an ordinary part and comes back as the player
 			local data = Entities.entityData[hrp]
 			if data then
 				Occupancy.exitAll(hrp, data)
 			end
-			-- An exit callback may have changed the character, or brought a root in already
 			if character ~= state.character or (state.hrp :: any) or not hrp:IsDescendantOf(workspace) then
 				return
 			end
