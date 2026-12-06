@@ -15,7 +15,7 @@ forbidden=(
 	'Memberships\.(move|exit|exitObserver|exitUnsubscribed|leaveZone|setZoneDestroying)\('
 	'GroupPresence\.(groupsChanged|subscriptionChanged|groupDestroyed)\('
 	'ZoneShapes\.(setDynamic|allocateSlot|add|remove)\('
-	'References\.(link|forget|release)\('
+	'References\.(link|release)\('
 	'\.groups =([^=]|$)'
 )
 pattern=$(IFS='|'; echo "${forbidden[*]}")

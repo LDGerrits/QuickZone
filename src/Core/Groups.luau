@@ -40,6 +40,15 @@ local function unwatchAll(group: Types.InternalGroup)
 	table.clear(group.removalWatches)
 end
 
+-- A player's current root keeps them as its reference while it is in no group; any other entity loses its own
+local function forgetReference(entity: Types.Entity)
+	local reference = References.entityToReference[entity]
+	local state = if isPlayer(reference) then tracked[reference] else nil
+	if not (state and (state.hrp :: any) == entity) then
+		References.link(entity, nil)
+	end
+end
+
 local function removeEntity(groupId: number, entity: Types.Entity)
 	if not Entities.isIn(entity, groupId) then
 		return
@@ -64,7 +73,7 @@ local function removeEntity(groupId: number, entity: Types.Entity)
 	if Entities.isGroupless(data) then
 		Routing.forget(entity, data)
 		Entities.drop(entity, data)
-		References.forget(entity)
+		forgetReference(entity)
 	end
 end
 
@@ -147,7 +156,8 @@ local function trackPlayer(player: Player, groupIds: { [number]: true }): Tracke
 				removeEntity(groupId, hrp)
 			end
 
-			if state.hrp ~= hrp then
+			-- Still in a group it was added to directly, it keeps the player so its exit there reports them
+			if state.hrp ~= hrp and not Entities.entityData[hrp] then
 				References.link(hrp, nil)
 			end
 		end
@@ -173,7 +183,8 @@ local function trackPlayer(player: Player, groupIds: { [number]: true }): Tracke
 
 		local hrp = character:FindFirstChild('HumanoidRootPart')
 
-		if hrp and hrp:IsA('BasePart') and hrp ~= state.hrp then
+		-- A character can be assigned before it is in the world; its AncestryChanged brings it back here
+		if hrp and hrp:IsA('BasePart') and hrp ~= state.hrp and hrp:IsDescendantOf(game) then
 			clearHrp()
 			state.hrp = hrp
 
