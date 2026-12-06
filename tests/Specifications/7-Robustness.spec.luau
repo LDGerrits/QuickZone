@@ -2330,6 +2330,59 @@ return function(Tiniest: Tiniest)
 		end)
 	end)
 
+	Describe('Instance changes made from callbacks', function()
+		Test(
+			'Groups and containers follow parts a callback unparents, untags or adds, once the update is over.',
+			function()
+				withCleanup(function(track)
+					local position = Vector3.new(-49000, 0, 41000)
+					local tag = 'QZ_CALLBACK_CHANGES'
+					local tagged = Util.createPart({ Position = position })
+					tagged.Parent = workspace
+					tagged:AddTag(tag)
+					local plain = Util.createPart({ Position = position })
+					plain.Parent = workspace
+					track(tagged)
+					track(plain)
+					local folder = track(Instance.new('Folder'))
+					folder.Parent = workspace
+					local containerZones = track(Zone.fromChildren(folder))
+					local byTag = track(Group.fromTag(tag))
+					local clean = track(Group.new({ entities = { plain } }))
+					local zone = track(Zone.new(cube(position)))
+					local observer =
+						track(Observer.new({ zones = { zone }, groups = { byTag, clean }, safety = false }))
+					Util.flush()
+
+					local added: BasePart? = nil
+					local did = false
+					observer:onEnter(function()
+						if did then
+							return
+						end
+						did = true
+						plain.Parent = nil
+						tagged:RemoveTag(tag)
+						added = Util.createPart({ Position = position });
+						(added :: BasePart).Parent = folder
+					end)
+					QuickZone:update(1)
+					local insideBefore = #observer:getEntitiesInside()
+					Util.flush()
+					QuickZone:update(1)
+
+					Expect(did).is(true)
+					Expect(insideBefore).is(2)
+					Expect(clean:contains(plain)).is(false)
+					Expect(byTag:contains(tagged)).is(false)
+					Expect(#containerZones:getZones()).is(1)
+					Expect(containerZones:getZones()[1]:getReference()).is(added)
+					Expect(#observer:getEntitiesInside()).is(0)
+				end)
+			end
+		)
+	end)
+
 	Describe('Timing', function()
 		Test('A few entities are checked at their update rate, not once every update.', function()
 			-- Over 64 updates of 1/64 s: one check at once, then the rate's share. No other test uses these rates
