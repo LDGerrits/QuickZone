@@ -4,14 +4,14 @@ local Types = require(script.Parent.Parent.Types)
 local Snapshot = require(script.Parent.Parent.Utils.Snapshot)
 local Callbacks = require(script.Parent.Callbacks)
 local Entities = require(script.Parent.Entities)
-local Memberships = require(script.Parent.Memberships)
+local Occupancy = require(script.Parent.Occupancy)
 local Registry = require(script.Parent.Registry)
 
 local entityData = Entities.entityData
 local groups = Registry.groups
 local observers = Registry.observers
 local zoneIdToZoneObj = Registry.zoneIdToZoneObj
-local bringsIn = Memberships.bringsIn
+local bringsIn = Occupancy.bringsIn
 
 export type OnPresence = (groupId: number, group: Types.Group, zone: Types.Zone, entity: Types.Entity) -> ()
 type Tracker = Types.Tracker

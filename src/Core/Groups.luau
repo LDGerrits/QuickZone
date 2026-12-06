@@ -5,7 +5,7 @@ local Players = game:GetService('Players')
 local Types = require(script.Parent.Parent.Types)
 local Entities = require(script.Parent.Entities)
 local GroupPresence = require(script.Parent.GroupPresence)
-local Memberships = require(script.Parent.Memberships)
+local Occupancy = require(script.Parent.Occupancy)
 local References = require(script.Parent.References)
 local Registry = require(script.Parent.Registry)
 local Routing = require(script.Parent.Routing)
@@ -58,7 +58,7 @@ local function removeEntity(groupId: number, entity: Types.Entity)
 
 	Routing.recheck(entity)
 
-	Memberships.exitUnsubscribed(entity, data)
+	Occupancy.exitUnsubscribed(entity, data)
 	GroupPresence.groupsChanged(entity)
 
 	if Entities.isGroupless(data) then
@@ -161,7 +161,7 @@ local function trackPlayer(player: Player, groupIds: { [number]: true }): Tracke
 			-- In a group it was added to directly, it leaves as the player and is then an ordinary part
 			local data = Entities.entityData[hrp]
 			if data and state.hrp ~= hrp then
-				Memberships.exitAll(hrp, data)
+				Occupancy.exitAll(hrp, data)
 			end
 			if state.hrp ~= hrp then
 				References.link(hrp, nil)

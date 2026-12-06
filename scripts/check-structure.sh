@@ -12,7 +12,7 @@ forbidden=(
 	'Routing\.(reroute|recheck|forceCheck|leaveBucket|changeZoneCount|forget|settle)\('
 	'Links\.(attach|detach|detachAll|subscribe|unsubscribe|unsubscribeAll)\('
 	'Entities\.(join|leave|drop|dropGroup)\('
-	'Memberships\.(move|exit|exitObserver|exitUnsubscribed|exitAll|leaveZone|setZoneDestroying)\('
+	'Occupancy\.(move|exit|exitObserver|exitUnsubscribed|exitAll|leaveZone|setZoneDestroying)\('
 	'GroupPresence\.(groupsChanged|subscriptionChanged|groupDestroyed)\('
 	'ZoneShapes\.(setDynamic|allocateSlot|add|remove)\('
 	'References\.(link|forget|release)\('
@@ -40,10 +40,10 @@ check() {
 check "API modules must leave these operations to Core/Groups, Core/Wiring and Core/GroupPresence" \
 	"$pattern" src/API/*.luau
 
-# Whether a group brings an entity into an observer is Memberships.bringsIn; Routing caches its answers
-check "Ask Memberships.bringsIn, isSubscribed or Links.subscribes instead of reading a group's subscribers" \
+# Whether a group brings an entity into an observer is Occupancy.bringsIn; Routing caches its answers
+check "Ask Occupancy.bringsIn, isSubscribed or Links.subscribes instead of reading a group's subscribers" \
 	'subscribers\[' -r src --include='*.luau' \
-	--exclude=Links.luau --exclude=Memberships.luau --exclude=Routing.luau
+	--exclude=Links.luau --exclude=Occupancy.luau --exclude=Routing.luau
 
 check "Zones are added and removed through Wiring" \
 	'ZoneShapes\.(allocateSlot|add|remove)\(' -r src --include='*.luau' --exclude=Wiring.luau --exclude=ZoneShapes.luau
@@ -51,7 +51,7 @@ check "Zones are added and removed through Wiring" \
 # The state of entities, groups, observers and Registry, each field with the modules that may write it. Catches a
 # direct write such as `data.updateRate = x` or `observer.tracked[e] = z`, not one through a local alias
 writers=(
-	'\.activeObserverMemberships Memberships'
+	'\.activeObserverMemberships Occupancy'
 	'\.(strategy|dropped|members|memberIndices) Entities'
 	'\.(linkedObservers|soleObserver|bucketIndex|needsStatic|needsDynamic|staticZoneCount|dynamicZoneCount) Routing'
 	'\.(precisionSq|updateRate) Routing,Observer'
@@ -65,7 +65,7 @@ writers=(
 	'\.priority Observer'
 	'\.enabled Wiring'
 	'\.(enteredCallbacks|exitedCallbacks|transitionedCallbacks) Wiring,Callbacks'
-	'\.tracked Memberships'
+	'\.tracked Occupancy'
 	'\.trackers GroupPresence,Wiring'
 	'\.(hasAttached|hasSubscribed) Observer'
 	'Registry\.groups Groups'

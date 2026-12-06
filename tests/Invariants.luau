@@ -4,7 +4,7 @@ local ReplicatedStorage = game:GetService('ReplicatedStorage')
 local QuickZoneFolder = ReplicatedStorage.QuickZone
 local Entities = require(QuickZoneFolder.Core.Entities)
 local Links = require(QuickZoneFolder.Core.Links)
-local Memberships = require(QuickZoneFolder.Core.Memberships)
+local Occupancy = require(QuickZoneFolder.Core.Occupancy)
 local References = require(QuickZoneFolder.Core.References)
 local Registry = require(QuickZoneFolder.Core.Registry)
 local Routing = require(QuickZoneFolder.Core.Routing)
@@ -85,8 +85,8 @@ function Invariants.check(): string?
 			problem(`slot {slot} syncs without a live zone set to autoSync with a reference`)
 		end
 	end
-	if next(Memberships.zonesBeingDestroyed) then
-		problem('Memberships.zonesBeingDestroyed is not empty outside of a destroy')
+	if next(Occupancy.zonesBeingDestroyed) then
+		problem('Occupancy.zonesBeingDestroyed is not empty outside of a destroy')
 	end
 
 	local staticCount = {} :: { [number]: number }
@@ -285,12 +285,12 @@ function Invariants.check(): string?
 			end
 		end
 	end
-	if not sameKeys(occupants, Memberships.zoneOccupants) then
-		problem('Memberships.zoneOccupants counts zones without occupants, or misses some')
+	if not sameKeys(occupants, Occupancy.zoneOccupants) then
+		problem('Occupancy.zoneOccupants counts zones without occupants, or misses some')
 	end
 	for zoneId, n in occupants do
-		if Memberships.zoneOccupants[zoneId] ~= n then
-			problem(`zone {zoneId} counts {Memberships.zoneOccupants[zoneId]} occupants, has {n}`)
+		if Occupancy.zoneOccupants[zoneId] ~= n then
+			problem(`zone {zoneId} counts {Occupancy.zoneOccupants[zoneId]} occupants, has {n}`)
 		end
 	end
 

@@ -19,13 +19,13 @@ local zoneIdToZoneObj = Registry.zoneIdToZoneObj
 local zoneSlotIds = ZoneShapes.zoneSlotIds
 local staleSlots = ZoneShapes.staleSlots
 
-local Memberships = {}
+local Occupancy = {}
 
-Memberships.zoneOccupants = {} :: { [number]: number }
-Memberships.zonesBeingDestroyed = {} :: { [number]: true }
+Occupancy.zoneOccupants = {} :: { [number]: number }
+Occupancy.zonesBeingDestroyed = {} :: { [number]: true }
 
-local zoneOccupants = Memberships.zoneOccupants
-local zonesBeingDestroyed = Memberships.zonesBeingDestroyed
+local zoneOccupants = Occupancy.zoneOccupants
+local zonesBeingDestroyed = Occupancy.zonesBeingDestroyed
 
 local leafHits = {} :: { number }
 
@@ -46,11 +46,11 @@ local function removeOccupant(zoneId: number)
 	end
 end
 
-function Memberships.bringsIn(groupId: number, entity: Types.Entity, observerId: number): boolean
+function Occupancy.bringsIn(groupId: number, entity: Types.Entity, observerId: number): boolean
 	return Entities.isIn(entity, groupId) and Links.subscribes(observerId, groupId)
 end
 
-function Memberships.isSubscribed(entity: Types.Entity, observerId: number): boolean
+function Occupancy.isSubscribed(entity: Types.Entity, observerId: number): boolean
 	local data = entityData[entity]
 	if not data then
 		return false
@@ -66,7 +66,7 @@ function Memberships.isSubscribed(entity: Types.Entity, observerId: number): boo
 	return false
 end
 
-function Memberships.move(observerId: number, entity: Types.Entity, data: Types.EntityData, zoneId: number)
+function Occupancy.move(observerId: number, entity: Types.Entity, data: Types.EntityData, zoneId: number)
 	local memberships = data.activeObserverMemberships
 	local oldZoneId = memberships[observerId]
 	local observer = observers[observerId]
@@ -93,7 +93,7 @@ function Memberships.move(observerId: number, entity: Types.Entity, data: Types.
 	)
 end
 
-function Memberships.exit(observerId: number, entity: Types.Entity, data: Types.EntityData)
+function Occupancy.exit(observerId: number, entity: Types.Entity, data: Types.EntityData)
 	local zoneId = data.activeObserverMemberships[observerId]
 	if not zoneId then
 		return
@@ -150,24 +150,24 @@ local function leaveDestroyedZone(observer: Types.InternalObserver, zoneId: numb
 		end
 		local otherId = otherZoneOf(observerId, data)
 		if otherId then
-			Memberships.move(observerId, entity, data, otherId)
+			Occupancy.move(observerId, entity, data, otherId)
 		else
-			Memberships.exit(observerId, entity, data)
+			Occupancy.exit(observerId, entity, data)
 		end
 	end
 end
 
-function Memberships.exitObserver(observer: Types.InternalObserver)
+function Occupancy.exitObserver(observer: Types.InternalObserver)
 	local observerId = observer.id
 	for entity in Snapshot.keys(observer.tracked) do
 		local data = entityData[entity]
 		if data then
-			Memberships.exit(observerId, entity, data)
+			Occupancy.exit(observerId, entity, data)
 		end
 	end
 end
 
-function Memberships.leaveZone(zoneId: number)
+function Occupancy.leaveZone(zoneId: number)
 	if not zoneOccupants[zoneId] then
 		return
 	end
@@ -182,10 +182,10 @@ function Memberships.leaveZone(zoneId: number)
 	zoneOccupants[zoneId] = nil
 end
 
-function Memberships.exitUnsubscribed(entity: Types.Entity, data: Types.EntityData)
+function Occupancy.exitUnsubscribed(entity: Types.Entity, data: Types.EntityData)
 	local leaving: { number }? = nil
 	for observerId in data.activeObserverMemberships do
-		if not Memberships.isSubscribed(entity, observerId) then
+		if not Occupancy.isSubscribed(entity, observerId) then
 			leaving = leaving or {}
 			table.insert(leaving :: { number }, observerId)
 		end
@@ -193,20 +193,20 @@ function Memberships.exitUnsubscribed(entity: Types.Entity, data: Types.EntityDa
 
 	if leaving then
 		for _, observerId in leaving do
-			if not Memberships.isSubscribed(entity, observerId) then
-				Memberships.exit(observerId, entity, data)
+			if not Occupancy.isSubscribed(entity, observerId) then
+				Occupancy.exit(observerId, entity, data)
 			end
 		end
 	end
 end
 
-function Memberships.exitAll(entity: Types.Entity, data: Types.EntityData)
+function Occupancy.exitAll(entity: Types.Entity, data: Types.EntityData)
 	for observerId in Snapshot.keys(data.activeObserverMemberships) do
-		Memberships.exit(observerId :: number, entity, data)
+		Occupancy.exit(observerId :: number, entity, data)
 	end
 end
 
-function Memberships.setZoneDestroying(zoneId: number, destroying: boolean)
+function Occupancy.setZoneDestroying(zoneId: number, destroying: boolean)
 	if destroying then
 		zonesBeingDestroyed[zoneId] = true
 	else
@@ -214,4 +214,4 @@ function Memberships.setZoneDestroying(zoneId: number, destroying: boolean)
 	end
 end
 
-return Memberships
+return Occupancy

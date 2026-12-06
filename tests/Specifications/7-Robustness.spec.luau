@@ -13,7 +13,7 @@ local withCleanup = Util.withCleanup
 local QuickZone = require(ReplicatedStorage.QuickZone)
 local Types = require(ReplicatedStorage.QuickZone.Types)
 local Entities = require(ReplicatedStorage.QuickZone.Core.Entities)
-local Memberships = require(ReplicatedStorage.QuickZone.Core.Memberships)
+local Occupancy = require(ReplicatedStorage.QuickZone.Core.Occupancy)
 local Registry = require(ReplicatedStorage.QuickZone.Core.Registry)
 local Routing = require(ReplicatedStorage.QuickZone.Core.Routing)
 local ZoneShapes = require(ReplicatedStorage.QuickZone.Core.ZoneShapes)
@@ -603,7 +603,7 @@ return function(Tiniest: Tiniest)
 					zones:destroy()
 
 					Expect(table.concat(events, ' ')).is('exit')
-					Expect((next(Memberships.zonesBeingDestroyed))).is(nil)
+					Expect((next(Occupancy.zonesBeingDestroyed))).is(nil)
 				end)
 			end
 		)
