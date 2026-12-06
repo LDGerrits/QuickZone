@@ -36,6 +36,20 @@ local function newManaged(): any
 	return group
 end
 
+local function checkEntityList(source: string, entities: any, single: string)
+	if type(entities) ~= 'table' then
+		Log.fatal(
+			'%s expects an array of entities, got %s. For one entity use %s, or wrap it in braces.',
+			nil,
+			source,
+			Log.describe(entities),
+			single
+		)
+	end
+end
+
+local OPTIONS = { 'entities', 'autoClean' }
+
 --[=[ 
 	Creates a generic Group. 
 	Groups manage collections of Entities (any instance with a position in the world like BaseParts, Models, Attachments, etc.) that Observers should track.
@@ -52,20 +66,6 @@ end
 	@param config { entities: { Entity }?, autoClean: boolean? }?
 	@return Group
 ]=]
-local function checkEntityList(source: string, entities: any, single: string)
-	if type(entities) ~= 'table' then
-		Log.fatal(
-			'%s expects an array of entities, got %s. For one entity use %s, or wrap it in braces.',
-			nil,
-			source,
-			Log.describe(entities),
-			single
-		)
-	end
-end
-
-local OPTIONS = { 'entities', 'autoClean' }
-
 function Group.new(config: {
 	entities: { any }?,
 	autoClean: boolean?,
