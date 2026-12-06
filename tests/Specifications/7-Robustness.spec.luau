@@ -2117,6 +2117,68 @@ return function(Tiniest: Tiniest)
 			end)
 		end)
 
+		Test('A character parked outside the workspace leaves its zones until it is back.', function()
+			withCleanup(function(track)
+				local character = waitForCharacter()
+				local hrp = character:FindFirstChild('HumanoidRootPart') :: BasePart
+				local players = track(Group.players())
+				task.wait()
+				local zone = track(Zone.new(cube(hrp.Position, 2000)))
+				local observer = track(Observer.new({ zones = { zone }, groups = { players }, safety = false }))
+				local enters, exits = 0, 0
+				observer:onPlayerEnter(function()
+					enters += 1
+				end)
+				observer:onPlayerExit(function()
+					exits += 1
+				end)
+				QuickZone:update(1)
+
+				local seen = {}
+				for _, storage in { game:GetService('ReplicatedStorage'), game:GetService('ServerStorage') } do
+					character.Parent = storage
+					task.wait()
+					QuickZone:update(1)
+					table.insert(seen, `{players:contains(player)} {players:contains(hrp)} {enters} {exits}`)
+					character.Parent = workspace
+					task.wait()
+					QuickZone:update(1)
+					table.insert(seen, `{players:contains(hrp)} {enters} {exits}`)
+				end
+
+				Expect(table.concat(seen, ', ')).is('true false 1 1, true 2 1, true false 2 2, true 3 2')
+			end)
+		end)
+
+		Test('A root in a group of its own leaves as what it entered as when its player is parked.', function()
+			withCleanup(function(track)
+				local character = waitForCharacter()
+				local hrp = character:FindFirstChild('HumanoidRootPart') :: BasePart
+				track(Group.players())
+				task.wait()
+				local direct = track(Group.new({ entities = { hrp }, autoClean = false }))
+				local zone = track(Zone.new(cube(hrp.Position, 2000)))
+				local observer = track(Observer.new({ zones = { zone }, groups = { direct }, safety = false }))
+				local events = {}
+				observer:onEnter(function(reference)
+					table.insert(events, `enter {if reference == player then 'player' else 'part'}`)
+				end)
+				observer:onExit(function(reference)
+					table.insert(events, `exit {if reference == player then 'player' else 'part'}`)
+				end)
+				QuickZone:update(1)
+
+				character.Parent = game:GetService('ReplicatedStorage')
+				task.wait()
+				QuickZone:update(1)
+				character.Parent = workspace
+				task.wait()
+				QuickZone:update(1)
+
+				Expect(table.concat(events, ', ')).is('enter player, exit player, enter part, exit part, enter player')
+			end)
+		end)
+
 		Test('A root also added to a group directly still reports its player when it is replaced.', function()
 			withCleanup(function(track)
 				local hrp = waitForCharacter():FindFirstChild('HumanoidRootPart') :: BasePart

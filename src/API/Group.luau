@@ -119,7 +119,7 @@ end
 	Its members are kept for you, so `add`, `addBulk`, `remove`, `removeBulk`, `clear` and `setAutoClean` only warn.
 
 	:::info Behavior
-	* Automatically tracks the `HumanoidRootPart` of every player.
+	* Automatically tracks the `HumanoidRootPart` of every player, while it is in the `workspace`.
 	* Handles `PlayerAdded` and `CharacterAdded` internally.
 	:::
 
@@ -151,7 +151,7 @@ end
 	Its members are kept for you, so `add`, `addBulk`, `remove`, `removeBulk`, `clear` and `setAutoClean` only warn.
 
 	:::info Behavior
-	* Automatically tracks the `HumanoidRootPart` of the local player.
+	* Automatically tracks the `HumanoidRootPart` of the local player, while it is in the `workspace`.
 	* Handles `CharacterAdded` internally.
 	:::
 
