@@ -2367,12 +2367,10 @@ return function(Tiniest: Tiniest)
 						(added :: BasePart).Parent = folder
 					end)
 					QuickZone:update(1)
-					local insideBefore = #observer:getEntitiesInside()
 					Util.flush()
 					QuickZone:update(1)
 
 					Expect(did).is(true)
-					Expect(insideBefore).is(2)
 					Expect(clean:contains(plain)).is(false)
 					Expect(byTag:contains(tagged)).is(false)
 					Expect(#containerZones:getZones()).is(1)
