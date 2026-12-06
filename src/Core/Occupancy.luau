@@ -31,6 +31,10 @@ local leafHits = {} :: { number }
 
 local fire = Callbacks.fire
 
+local function referenceOf(entity: Types.Entity): any
+	return References.everLinked and entityToReference[entity] or entity
+end
+
 local function addOccupant(zoneId: number)
 	zoneOccupants[zoneId] = (zoneOccupants[zoneId] or 0) + 1
 end
@@ -81,11 +85,10 @@ function Occupancy.move(observerId: number, entity: Types.Entity, data: Types.En
 	end
 	addOccupant(zoneId)
 
-	local reference = References.everLinked and entityToReference[entity] or entity
 	fire(
 		if oldZoneId then observer.transitionedCallbacks else observer.enteredCallbacks,
 		observerId,
-		reference,
+		referenceOf(entity),
 		zoneIdToZoneObj[zoneId],
 		entity,
 		observer.safety,
@@ -105,8 +108,14 @@ function Occupancy.exit(observerId: number, entity: Types.Entity, data: Types.En
 	local observer = observers[observerId]
 	if observer then
 		observer.tracked[entity] = nil
-		local reference = References.everLinked and entityToReference[entity] or entity
-		fire(observer.exitedCallbacks, observerId, reference, zoneIdToZoneObj[zoneId], entity, observer.safety)
+		fire(
+			observer.exitedCallbacks,
+			observerId,
+			referenceOf(entity),
+			zoneIdToZoneObj[zoneId],
+			entity,
+			observer.safety
+		)
 	end
 end
 
