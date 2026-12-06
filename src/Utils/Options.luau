@@ -20,13 +20,8 @@ function Options.warnUnknown(functionName: string, config: any, valid: { string 
 		return
 	end
 
-	local known = {}
-	for _, name in valid do
-		known[name] = true
-	end
-
 	for key in config do
-		if known[key] then
+		if table.find(valid, key) then
 			continue
 		end
 		local trace = debug.traceback('', 3)

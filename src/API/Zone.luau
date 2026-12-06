@@ -399,9 +399,7 @@ function Zone.fromParts(parts: { BasePart }, config: PartsConfig?): Types.Zones
 		Log.fatal(
 			'Zone.fromParts expects an array of BaseParts, got %s. For one part use Zone.fromPart(part).',
 			nil,
-			if typeof(parts) == 'Instance'
-				then `the {(parts :: Instance).ClassName} '{(parts :: Instance).Name}'`
-				else typeof(parts)
+			Log.describe(parts)
 		)
 	end
 	Options.warnUnknown('Zone.fromParts', config, PARTS_OPTIONS)

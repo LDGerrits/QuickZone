@@ -41,26 +41,19 @@ local function isLiveZone(zone: any): boolean
 end
 
 local function describe(value: any): string
-	if value == nil then
-		return 'nil'
-	elseif typeof(value) == 'Instance' then
-		return `the {value.ClassName} '{value.Name}'`
-	elseif type(value) == 'table' then
-		local class = getmetatable(value)
-		if class == Zone then
-			return 'a Zone'
-		elseif class == Zones then
-			return 'a Zones'
-		elseif type(value.id) == 'number' then
-			if Registry.groups[value.id] == value then
-				return 'a Group'
-			elseif Registry.observers[value.id] == value then
-				return 'an Observer'
-			end
+	local class = type(value) == 'table' and getmetatable(value)
+	if class == Zone then
+		return 'a Zone'
+	elseif class == Zones then
+		return 'a Zones'
+	elseif type(value) == 'table' and type(value.id) == 'number' then
+		if Registry.groups[value.id] == value then
+			return 'a Group'
+		elseif Registry.observers[value.id] == value then
+			return 'an Observer'
 		end
-		return if value[1] ~= nil then 'an array' else 'a table'
 	end
-	return `{typeof(value)} {tostring(value)}`
+	return Log.describe(value)
 end
 
 local function checkZone(zone: any, where: string?)
@@ -125,8 +118,13 @@ local function checkGroup(group: any, where: string?)
 	Log.fatal('Expected a Group%s, got %s.%s', nil, if where then ' at ' .. where else '', kind, hint)
 end
 
+local function isPlainTable(value: any): boolean
+	local kind = describe(value)
+	return kind == 'a table' or kind == 'an array'
+end
+
 local function checkList(option: string, list: any, expected: string)
-	if list ~= nil and (type(list) ~= 'table' or describe(list) ~= 'a table' and describe(list) ~= 'an array') then
+	if list ~= nil and not isPlainTable(list) then
 		Log.fatal(
 			'Observer.new expects `%s` to be an array of %s, got %s. Wrap a single one in braces: %s = { ... }.',
 			nil,
@@ -197,16 +195,11 @@ function Observer.new(config: {
 }?): Types.Observer
 	if config ~= nil then
 		local kind = describe(config)
-		if type(config) ~= 'table' or (kind ~= 'a table' and kind ~= 'an array') then
+		if kind ~= 'a table' then
 			Log.fatal(
 				'Observer.new expects a config table like { zones = { zone }, groups = { group } }, got %s.',
 				nil,
 				kind
-			)
-		elseif kind == 'an array' then
-			Log.fatal(
-				'Observer.new expects a config table like { zones = { zone }, groups = { group } }, got an array.',
-				nil
 			)
 		end
 		Options.warnUnknown('Observer.new', config, OPTIONS)

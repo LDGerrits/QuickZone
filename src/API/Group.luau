@@ -58,7 +58,7 @@ local function checkEntityList(source: string, entities: any, single: string)
 			'%s expects an array of entities, got %s. For one entity use %s, or wrap it in braces.',
 			nil,
 			source,
-			if typeof(entities) == 'Instance' then `the {entities.ClassName} '{entities.Name}'` else typeof(entities),
+			Log.describe(entities),
 			single
 		)
 	end
@@ -71,7 +71,7 @@ function Group.new(config: {
 	autoClean: boolean?,
 }?): Types.Group<any>
 	if config ~= nil and type(config) ~= 'table' then
-		Log.fatal('Group.new expects a config table like { entities = { ... } }, got %s.', nil, typeof(config))
+		Log.fatal('Group.new expects a config table like { entities = { ... } }, got %s.', nil, Log.describe(config))
 	end
 	Options.warnUnknown('Group.new', config, OPTIONS)
 	if config and config.entities ~= nil then
