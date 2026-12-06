@@ -1,5 +1,7 @@
 --!strict
 
+-- Tells observeGroup and onGroupEnter/Exit when a group's first member arrives in the zones, or its last leaves.
+
 local Types = require(script.Parent.Parent.Types)
 local Snapshot = require(script.Parent.Parent.Utils.Snapshot)
 local Callbacks = require(script.Parent.Callbacks)

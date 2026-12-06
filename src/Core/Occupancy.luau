@@ -1,6 +1,8 @@
 --!native
 --!strict
 
+-- The zone each entity is in for each observer. Moving or leaving fires the enter, transition and exit callbacks.
+
 local Callbacks = require(script.Parent.Callbacks)
 local Entities = require(script.Parent.Entities)
 local Links = require(script.Parent.Links)

@@ -382,6 +382,8 @@ function Zones._removeZone(self: Types.InternalZones, zone: Types.Zone)
 	end
 end
 
+-- add() and remove() were never meant to be public methods,
+-- but we should keep backwards compatibility for the people who are using it.
 Zones.add = Zones._addZone
 Zones.remove = Zones._removeZone
 

@@ -1,5 +1,7 @@
 --!strict
 
+-- Group membership: adding and removing entities, and following each player's character root through respawns.
+
 local Players = game:GetService('Players')
 
 local Types = require(script.Parent.Parent.Types)

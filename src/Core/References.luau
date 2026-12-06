@@ -1,5 +1,7 @@
 --!strict
 
+-- What an entity is called in callbacks, such as the player for their root part, and the way back.
+
 local Entities = require(script.Parent.Entities)
 local Types = require(script.Parent.Parent.Types)
 

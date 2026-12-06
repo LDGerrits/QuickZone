@@ -1,6 +1,8 @@
 --!native
 --!strict
 
+-- Which observers are attached to a zone, and which observers subscribe to a group.
+
 local Registry = require(script.Parent.Registry)
 
 local groups = Registry.groups

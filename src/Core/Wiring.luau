@@ -1,5 +1,7 @@
 --!strict
 
+-- Operations that touch several modules in a fixed order, so the API files call one function and cannot skip a step.
+
 local Types = require(script.Parent.Parent.Types)
 local Entities = require(script.Parent.Entities)
 local GroupPresence = require(script.Parent.GroupPresence)
