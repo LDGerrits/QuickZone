@@ -1221,9 +1221,11 @@ return function(Tiniest: Tiniest)
 			local observer = Observer.new({ zones = { zone }, groups = { group }, updateRate = 1.5, safety = false })
 			QuickZone:setFrameBudget(1000)
 
-			-- 1.5 checks a second over a sixtieth of a second covers one of the ten. Rates no other test uses, so
+			-- 1.5 checks a second over three sixtieths of a second covers one of the ten. Rates no other test uses, so
 			-- no other entity shares their bucket
-			QuickZone:update(1 / 60)
+			for _ = 1, 3 do
+				QuickZone:update(1 / 60)
+			end
 			local slow = #observer:getEntitiesInside()
 			Expect(observer:setUpdateRate(777)).is(observer)
 			QuickZone:update(1 / 60)
