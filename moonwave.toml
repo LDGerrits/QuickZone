@@ -1,6 +1,7 @@
 classOrder = [
 	"QuickZone",
 	"Zone",
+	"Zones",
 	"Observer",
 	"Group"
 ]
