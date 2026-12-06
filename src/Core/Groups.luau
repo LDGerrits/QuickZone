@@ -202,7 +202,7 @@ local function trackPlayer(player: Player, groupIds: { [number]: true }): Tracke
 				Occupancy.exitAll(hrp, data)
 			end
 			-- An exit callback may have changed the character, or brought a root in already
-			if character ~= state.character or state.hrp or not hrp:IsDescendantOf(workspace) then
+			if character ~= state.character or (state.hrp :: any) or not hrp:IsDescendantOf(workspace) then
 				return
 			end
 			state.hrp = hrp
