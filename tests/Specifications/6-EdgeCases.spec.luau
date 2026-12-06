@@ -908,6 +908,7 @@ return function(Tiniest: Tiniest)
 				local function addPart(): BasePart
 					local part = Util.createPart({ Position = position })
 					part.Parent = folder
+					Util.flush()
 					return part
 				end
 				local zones = track(Zone.fromChildren(folder, { isDynamic = true, autoSync = true }))

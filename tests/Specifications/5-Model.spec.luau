@@ -256,6 +256,7 @@ local function reconcile(world: World, container: ContainerModel)
 	if container.destroyed then
 		return
 	end
+	Util.flush()
 	local current = {}
 	local expected = partsOf(container)
 	local seen = {}
@@ -1430,6 +1431,7 @@ local function checkConsistency(world: World)
 		return
 	end
 
+	Util.flush()
 	local observerOf = {}
 	for _, model in liveObservers(world) do
 		local observer = model.observer
@@ -1735,6 +1737,7 @@ local function update(world: World)
 	end
 	record(world, `update{if world.mutating then ' with callbacks changing state' else ''}`)
 	world.changedInCallback = false
+	Util.flush()
 	QuickZone:update(1)
 	checkConsistency(world)
 end

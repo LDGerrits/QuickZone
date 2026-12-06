@@ -1392,11 +1392,13 @@ return function(Tiniest: Tiniest)
 						function(item)
 							local part = if method == 'iterZones' then item:getReference() else item
 							part:Destroy()
+							Util.flush()
 						end,
 						function()
 							many(300, function(i)
 								Util.createPart({ CFrame = CFrame.new(spot(i)) }).Parent = folder
 							end)
+							Util.flush()
 						end
 					)).is(`Zones:{method}: ok`)
 				end)
