@@ -163,6 +163,7 @@ end
 	:::info Lifetime
 	The reference is forgotten once the entity leaves its last group, so set it again when you add the entity back.
 	The `HumanoidRootPart` of a player QuickZone tracks keeps the player as its reference; setting another one is ignored.
+	A `Player` cannot be the reference of another entity.
 	:::
 
 	@tag Chainable
@@ -181,9 +182,11 @@ function QuickZone:setReference(entity: Entity, reference: any?): QuickZone
 		end
 		return self
 	end
-	if not isPlayer(reference) then
-		References.link(entity, reference)
+	if isPlayer(reference) then
+		Log.warn("Cannot use a Player as an entity's reference. Ignoring request.", nil)
+		return self
 	end
+	References.link(entity, reference)
 	return self
 end
 

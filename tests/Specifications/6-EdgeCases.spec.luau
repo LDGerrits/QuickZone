@@ -2024,15 +2024,15 @@ return function(Tiniest: Tiniest)
 				local observer =
 					track(Observer.new({ zones = { zone }, groups = { group }, updateRate = rateOfNoOtherTest }))
 				for _ = 1, 3 do
-					QuickZone:update(1 / 60)
+					QuickZone:update(0)
 				end
 				Expect(observer:getZoneOfEntity(first)).is(zone)
 
 				group:add(second)
-				QuickZone:update(1 / 60)
+				QuickZone:update(0)
 				group:remove(first)
 				for _ = 1, 3 do
-					QuickZone:update(1 / 60)
+					QuickZone:update(0)
 				end
 				Expect(observer:getZoneOfEntity(second)).is(zone)
 			end)
