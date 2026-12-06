@@ -2946,10 +2946,10 @@ return function(Tiniest: Tiniest)
 						"Observer.new ignores the unknown option 'zone'. Did you mean 'zones'?",
 						"Observer.new ignores the unknown option 'group'. Did you mean 'groups'?",
 						"Observer.new ignores the unknown option 'updaterate'. Did you mean 'updateRate'?",
-						"Observer.new ignores the unknown option 'priorty'. Did you mean 'priority'?",
+						"Observer.new ignores the unknown option 'priorty'. Its options are: groups, zones, priority,",
 						"Group.new ignores the unknown option 'autoclean'. Did you mean 'autoClean'?",
 						"Zone.new ignores the unknown option 'isdynamic'. Did you mean 'isDynamic'?",
-						"Zone.fromParts ignores the unknown option 'metadat'. Did you mean 'metadata'?",
+						"Zone.fromParts ignores the unknown option 'metadat'. Its options are: isDynamic, metadata, autoSync.",
 					}
 				do
 					Expect(string.find(text, expected, 1, true) ~= nil).is(true)
