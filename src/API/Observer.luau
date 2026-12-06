@@ -7,19 +7,46 @@
 	groups enter or exit any zones associated with the observer.
 ]=]
 
+local Players = game:GetService('Players')
+local RunService = game:GetService('RunService')
+
 local Config = require(script.Parent.Parent.Config)
+local Callbacks = require(script.Parent.Parent.Core.Callbacks)
+local Entities = require(script.Parent.Parent.Core.Entities)
+local GroupPresence = require(script.Parent.Parent.Core.GroupPresence)
+local Links = require(script.Parent.Parent.Core.Links)
+local References = require(script.Parent.Parent.Core.References)
 local Registry = require(script.Parent.Parent.Core.Registry)
 local Routing = require(script.Parent.Parent.Core.Routing)
 local Wiring = require(script.Parent.Parent.Core.Wiring)
+local ZoneShapes = require(script.Parent.Parent.Core.ZoneShapes)
 local Types = require(script.Parent.Parent.Types)
 local Destroyed = require(script.Parent.Parent.Utils.Destroyed)
 local Log = require(script.Parent.Parent.Utils.Log)
-local Checks = require(script.Parent.Checks)
-local ObserverEvents = require(script.Parent.ObserverEvents)
-local ObserverQueries = require(script.Parent.ObserverQueries)
+local Snapshot = require(script.Parent.Parent.Utils.Snapshot)
+local Zone = require(script.Parent.Zone)
 local Zones = require(script.Parent.Zones)
 
-local checkZone = Checks.checkZone
+local isPlayer = References.isPlayer
+local checkCallback = Log.checkCallback
+local leavesAtPoint = ZoneShapes.leavesAtPoint
+local leafHitContains = ZoneShapes.leafHitContains
+local isAttached = Links.isAttached
+
+local IS_CLIENT = RunService:IsClient()
+local slotObservers = Links.slotObservers
+local queryHits = {} :: { number }
+
+local function isLiveZone(zone: any): boolean
+	local class = getmetatable(zone)
+	return type(zone) == 'table' and (class == Zone or class == Zones)
+end
+
+local function checkZone(zone: any)
+	if not isLiveZone(zone) then
+		Log.fatal('Expected a live Zone or Zones, got %s.', nil, tostring(zone))
+	end
+end
 
 local function checkPriority(p: any): number
 	if p == nil then
@@ -436,6 +463,742 @@ function Observer.getPrecision(self: Types.InternalObserver): number
 	return math.sqrt(self.precisionSq)
 end
 
+local function callsSafely(observerId: number): boolean
+	local observer = Registry.observers[observerId]
+	return observer == nil or observer.safety
+end
+
+local function forPlayers(callback: (Player, Types.Zone, Types.Entity) -> any): (any, Types.Zone, Types.Entity) -> any
+	checkCallback(callback)
+	return function(reference, zone, entity)
+		if isPlayer(reference) then
+			return callback(reference, zone, entity)
+		end
+		return nil
+	end
+end
+
+local function forLocalPlayer(
+	methodName: string,
+	callback: (Types.Zone, Types.Entity) -> any
+): (any, Types.Zone, Types.Entity) -> any
+	checkCallback(callback)
+	if not IS_CLIENT then
+		Log.fatal('Observer:%s can only be called on the Client.', nil, methodName)
+	end
+	return function(reference, zone, entity)
+		if reference == Players.LocalPlayer then
+			return callback(zone, entity)
+		end
+		return nil
+	end
+end
+
+local function groupEvent(
+	self: Types.InternalObserver,
+	callback: (Types.Group, Types.Zone, Types.Entity) -> (),
+	onArrive: boolean
+): () -> ()
+	checkCallback(callback)
+	local observerId = self.id
+	local fire: GroupPresence.OnPresence = function(_, group, zone, entity)
+		Callbacks.call(callback, callsSafely(observerId), group, zone, entity)
+	end
+	local ignore: GroupPresence.OnPresence = function() end
+	return GroupPresence.track(self, if onArrive then fire else ignore, if onArrive then ignore else fire)
+end
+
+local function cleanupStore()
+	local cleanups = {} :: { [any]: () -> () }
+	local generations = {} :: { [any]: number }
+	local nextGeneration = 0
+	local store = {}
+
+	function store.enter(key: any): number
+		nextGeneration += 1
+		generations[key] = nextGeneration
+		return nextGeneration
+	end
+
+	function store.keepOrRun(key: any, generation: number, cleanup: (() -> ())?)
+		if type(cleanup) == 'function' then
+			if generations[key] == generation then
+				cleanups[key] = cleanup
+			else
+				cleanup()
+			end
+		end
+	end
+
+	function store.exit(key: any): (() -> ())?
+		generations[key] = nil
+		local cleanup = cleanups[key]
+		cleanups[key] = nil
+		return cleanup
+	end
+
+	function store.close()
+		table.clear(generations)
+		for key, cleanup in cleanups do
+			cleanups[key] = nil
+			task.spawn(cleanup)
+		end
+	end
+
+	return store
+end
+
+--[=[ 
+	Observes entities entering and exiting the zone. 
+	The callback executes on entry and expects a function to be returned, 
+	which is executed on exit.
+
+	```lua
+	observer:observe(function(entity, zone)
+		print("Entered", entity)
+		local highlight = Instance.new("Highlight", entity)
+
+		-- Return cleanup function
+		return function()
+			print("Exited", entity)
+			highlight:Destroy()
+		end
+	end)
+	```
+
+	@method observe
+	@within Observer
+	@param callback (entity: any, zone: Zone, physicalEntity: Entity) -> (() -> ())?
+	@return () -> () -- Disconnect function
+]=]
+function Observer.observe(
+	self: Types.InternalObserver,
+	callback: (any, Types.Zone, Types.Entity) -> ...(() -> ())?
+): () -> ()
+	checkCallback(callback)
+	local store = cleanupStore()
+
+	local cleanupEnter = self:onEnter(function(reference, zone, entity: any)
+		local generation = store.enter(entity)
+		store.keepOrRun(entity, generation, callback(reference, zone, entity))
+	end)
+
+	local cleanupExit = self:onExit(function(_, _, entity: any)
+		local cleanup = store.exit(entity)
+		if cleanup then
+			cleanup()
+		end
+	end)
+
+	local function disconnect()
+		cleanupEnter()
+		cleanupExit()
+		store.close()
+	end
+
+	local disconnectDestroy = self:onDestroy(disconnect)
+
+	return function()
+		disconnectDestroy()
+		disconnect()
+	end
+end
+
+--[=[ 
+	Fires when any entity from a subscribed group enters a zone attached to this observer.
+
+	```lua
+	local disconnect = observer:onEnter(function(entity, zone)
+		print(entity.Name .. ' entered zone ' .. zone:getId())
+	end)
+	```
+
+	@tag Event
+	@method onEnter
+	@within Observer
+	@param callback (entity: any, zone: Zone, physicalEntity: Entity) -> ()
+	@return () -> () -- Disconnect function
+]=]
+function Observer.onEnter(self: Types.InternalObserver, callback: (any, Types.Zone, Types.Entity) -> ()): () -> ()
+	checkCallback(callback)
+	return Callbacks.connect(self.enteredCallbacks, callback)
+end
+
+--[=[ 
+	Fires when an entity exits all zones attached to this observer.
+
+	@tag Event
+	@method onExit
+	@within Observer
+	@param callback (entity: any, zone: Zone, physicalEntity: Entity) -> ()
+	@return () -> () -- Disconnect function
+]=]
+function Observer.onExit(self: Types.InternalObserver, callback: (any, Types.Zone, Types.Entity) -> ()): () -> ()
+	checkCallback(callback)
+	return Callbacks.connect(self.exitedCallbacks, callback)
+end
+
+--[=[
+	Observes players entering and exiting the zone.
+	
+	```lua
+	observer:observePlayer(function(player, zone)
+		print(player.Name .. " entered!")
+		
+		-- Return cleanup (optional)
+		return function()
+			print(player.Name .. " left!")
+		end
+	end)
+	```
+
+	@method observePlayer
+	@within Observer
+	@param callback (player: Player, zone: Zone, physicalEntity: Entity) -> (() -> ())?
+	@return () -> () -- Disconnect function
+]=]
+function Observer.observePlayer(
+	self: Types.InternalObserver,
+	callback: (Player, Types.Zone, Types.Entity) -> ...(() -> ())?
+): () -> ()
+	return self:observe(forPlayers(callback))
+end
+
+--[=[ 
+	Specialized event for Player entities.
+
+	```lua
+	observer:onPlayerEnter(function(player, zone)
+		print(player.Name .. " entered safe zone " .. zone:getId())
+		
+		-- Play a sound
+		local sound = workspace.Sounds.SafeZoneEnter:Clone()
+		sound.Parent = player.Character.PrimaryPart
+		sound:Play()
+		game.Debris:AddItem(sound, 2)
+	end)
+	```
+
+	@tag Event
+	@method onPlayerEnter
+	@within Observer
+	@param callback (player: Player, zone: Zone, physicalEntity: Entity) -> ()
+	@return () -> () -- Disconnect function
+]=]
+function Observer.onPlayerEnter(
+	self: Types.InternalObserver,
+	callback: (Player, Types.Zone, Types.Entity) -> ()
+): () -> ()
+	return self:onEnter(forPlayers(callback))
+end
+
+--[=[ 
+	A specialized event for Player entities. Fires when a player's character 
+	exits all zones attached to this observer.
+
+	@tag Event
+	@method onPlayerExit
+	@within Observer
+	@param callback (player: Player, zone: Zone, physicalEntity: Entity) -> ()
+	@return () -> () -- Disconnect function
+]=]
+function Observer.onPlayerExit(
+	self: Types.InternalObserver,
+	callback: (Player, Types.Zone, Types.Entity) -> ()
+): () -> ()
+	return self:onExit(forPlayers(callback))
+end
+
+--[=[
+	Observes the LocalPlayer.
+
+	```lua
+	observer:observeLocalPlayer(function(zone)
+		local blur = Instance.new("BlurEffect", game.Lighting)
+		return function()
+			blur:Destroy()
+		end
+	end)
+	```
+
+	@client
+	@method observeLocalPlayer
+	@within Observer
+	@param callback (zone: Zone, physicalEntity: Entity) -> (() -> ())?
+	@return () -> () -- Disconnect function
+]=]
+function Observer.observeLocalPlayer(
+	self: Types.InternalObserver,
+	callback: (Types.Zone, Types.Entity) -> ...(() -> ())?
+): () -> ()
+	return self:observe(forLocalPlayer('observeLocalPlayer', callback))
+end
+
+--[=[ 
+	Specialized event for the LocalPlayer.
+
+	```lua
+	observer:onLocalPlayerEnter(function(zone)
+		print("You entered zone " .. zone:getId())
+		
+		local char = player.Character
+		if char and char:FindFirstChild("Humanoid") then
+			char.Humanoid.WalkSpeed = 24
+		end
+	end)
+	```
+
+	@client
+	@tag Event
+	@method onLocalPlayerEnter
+	@within Observer
+	@param callback (zone: Zone, physicalEntity: Entity) -> ()
+	@return () -> () -- Disconnect function
+]=]
+function Observer.onLocalPlayerEnter(self: Types.InternalObserver, callback: (Types.Zone, Types.Entity) -> ()): () -> ()
+	return self:onEnter(forLocalPlayer('onLocalPlayerEnter', callback))
+end
+
+--[=[ 
+	A specialized event for the LocalPlayer. Fires when the local player's 
+	character exits all zones attached to this observer.
+
+	@client
+	@tag Event
+	@method onLocalPlayerExit
+	@within Observer
+	@param callback (zone: Zone, physicalEntity: Entity) -> ()
+	@return () -> () -- Disconnect function
+]=]
+function Observer.onLocalPlayerExit(self: Types.InternalObserver, callback: (Types.Zone, Types.Entity) -> ()): () -> ()
+	return self:onExit(forLocalPlayer('onLocalPlayerExit', callback))
+end
+
+--[=[ 
+	Observes a Group's presence within the observer's zones.
+	The callback fires when the first entity of a group enters, and the 
+	returned cleanup function fires when the last entity of the group leaves.
+
+	```lua
+	observer:observeGroup(function(group, zone)
+		print("Group " .. group:getId() .. " has arrived!")
+		return function()
+			print("Group " .. group:getId() .. " has left entirely.")
+		end
+	end)
+	```
+
+	@method observeGroup
+	@within Observer
+	@param callback (group: Group, zone: Zone, physicalEntity: Entity) -> (() -> ())?
+	@return () -> () -- Disconnect function
+]=]
+function Observer.observeGroup(
+	self: Types.InternalObserver,
+	callback: (Types.Group, Types.Zone, Types.Entity) -> ...(() -> ())?
+): () -> ()
+	checkCallback(callback)
+	local observerId = self.id
+	local store = cleanupStore()
+
+	local disconnectTracker = GroupPresence.track(self, function(groupId, group, zone, entity)
+		local generation = store.enter(groupId)
+		Callbacks.call(function()
+			store.keepOrRun(groupId, generation, callback(group, zone, entity))
+		end, callsSafely(observerId))
+	end, function(groupId)
+		local cleanup = store.exit(groupId)
+		if cleanup then
+			Callbacks.call(cleanup, callsSafely(observerId))
+		end
+	end)
+
+	local disconnected = false
+	return function()
+		if disconnected then
+			return
+		end
+		disconnected = true
+		disconnectTracker()
+		store.close()
+	end
+end
+
+--[=[ 
+	Fires when the first member of a Group enters any zone attached to this observer.
+	Subsequent entries by other members of the same group will not trigger this event
+	until the group has completely exited and re-entered.
+
+	@tag Event
+	@method onGroupEnter
+	@within Observer
+	@param callback (group: Group, zone: Zone, physicalEntity: Entity) -> ()
+	@return () -> () -- Disconnect function
+]=]
+function Observer.onGroupEnter(
+	self: Types.InternalObserver,
+	callback: (Types.Group, Types.Zone, Types.Entity) -> ()
+): () -> ()
+	return groupEvent(self, callback, true)
+end
+
+--[=[ 
+	Fires when the last remaining member of a Group exits all zones attached to 
+	this observer. This is useful for "cleared" states or stopping group-wide effects.
+
+	@tag Event
+	@method onGroupExit
+	@within Observer
+	@param callback (group: Group, zone: Zone, physicalEntity: Entity) -> ()
+	@return () -> () -- Disconnect function
+]=]
+function Observer.onGroupExit(
+	self: Types.InternalObserver,
+	callback: (Types.Group, Types.Zone, Types.Entity) -> ()
+): () -> ()
+	return groupEvent(self, callback, false)
+end
+
+--[=[ 
+	Fires when an entity seamlessly transitions from one attached zone to another 
+	overlapping attached zone.
+
+	@tag Event
+	@method onTransition
+	@within Observer
+	@param callback (entity: any, newZone: Zone, physicalEntity: Entity) -> ()
+	@return () -> () -- Disconnect function
+]=]
+function Observer.onTransition(self: Types.InternalObserver, callback: (any, Types.Zone, Types.Entity) -> ()): () -> ()
+	checkCallback(callback)
+	return Callbacks.connect(self.transitionedCallbacks, callback)
+end
+
+--[=[ 
+	Specialized event for Player entities transitioning between overlapping zones.
+	
+	@tag Event
+	@method onPlayerTransition
+	@within Observer
+	@param callback (player: Player, newZone: Zone, physicalEntity: Entity) -> ()
+	@return () -> () -- Disconnect function
+]=]
+function Observer.onPlayerTransition(
+	self: Types.InternalObserver,
+	callback: (Player, Types.Zone, Types.Entity) -> ()
+): () -> ()
+	return self:onTransition(forPlayers(callback))
+end
+
+--[=[ 
+	Specialized event for the LocalPlayer transitioning between overlapping zones.
+	
+	@client
+	@tag Event
+	@method onLocalPlayerTransition
+	@within Observer
+	@param callback (newZone: Zone, physicalEntity: Entity) -> ()
+	@return () -> () -- Disconnect function
+]=]
+function Observer.onLocalPlayerTransition(
+	self: Types.InternalObserver,
+	callback: (Types.Zone, Types.Entity) -> ()
+): () -> ()
+	return self:onTransition(forLocalPlayer('onLocalPlayerTransition', callback))
+end
+
+local function iterTracked(
+	observer: Types.InternalObserver,
+	zoneIds: { [number]: true }?,
+	playersOnly: boolean
+): () -> (any?, Types.Zone?)
+	local nextEntity = Snapshot.keys(observer.tracked)
+	return function()
+		-- A local, as the new type solver forgets an upvalue's refinement inside a loop
+		local inZones = zoneIds
+		while true do
+			local entity, zoneId = nextEntity()
+			if entity == nil then
+				return nil, nil
+			elseif inZones and not inZones[zoneId :: number] then
+				continue
+			end
+
+			local ref = References.referenceOf(entity)
+			if playersOnly and not isPlayer(ref) then
+				continue
+			end
+			return ref, Registry.zoneIdToZoneObj[zoneId :: number]
+		end
+	end
+end
+
+local function zoneIdsOf(zone: any): { [number]: true }
+	local ids = {}
+	if Destroyed.isDead(zone) then
+		return ids
+	end
+	checkZone(zone)
+	if getmetatable(zone) == Zones then
+		for _, inner in zone:getZones() do
+			ids[inner:getId()] = true
+		end
+	else
+		ids[zone:getId()] = true
+	end
+	return ids
+end
+
+--[=[ 
+	Checks if a specific point in world space is inside any zone attached to this observer.
+	
+	@method isPointInside
+	@within Observer
+	@param position Vector3
+	@return boolean
+]=]
+function Observer.isPointInside(self: Types.InternalObserver, position: Vector3): boolean
+	local observerId = self.id
+
+	local hitCount = leavesAtPoint(position, queryHits)
+	for i = 1, hitCount do
+		local hitId = queryHits[i]
+
+		if isAttached(hitId, observerId) and leafHitContains(hitId, position) then
+			return true
+		end
+	end
+
+	return false
+end
+
+--[=[ 
+	Returns a list of all tracked entities currently inside zones attached to this observer.
+
+	@method getEntitiesInside
+	@within Observer
+	@return { any }
+]=]
+function Observer.getEntitiesInside(self: Types.InternalObserver): { any }
+	local results = {}
+	for entity in self.tracked do
+		table.insert(results, References.referenceOf(entity))
+	end
+	return results
+end
+
+--[=[ 
+	Returns a list of all players currently inside zones attached to this observer.
+
+	@method getPlayersInside
+	@within Observer
+	@return { Player }
+]=]
+function Observer.getPlayersInside(self: Types.InternalObserver): { Player }
+	local results = {}
+	for entity in self.tracked do
+		local ref = References.entityToReference[entity]
+		if isPlayer(ref) then
+			table.insert(results, ref)
+		end
+	end
+	return results
+end
+
+--[=[ 
+	Returns the list of Zones currently attached to this observer.
+
+	@method getZones
+	@within Observer
+	@return { Zone }
+]=]
+function Observer.getZones(self: Types.InternalObserver): { Types.Zone }
+	return Snapshot.collect(self:iterZones())
+end
+
+--[=[ 
+	Returns the list of Groups currently monitored by this observer.
+	
+	@method getGroups
+	@within Observer
+	@return { Group }
+]=]
+function Observer.getGroups(self: Types.InternalObserver): { Types.Group }
+	return Snapshot.collect(self:iterGroups())
+end
+
+--[=[ 
+	Returns the specific Zone this entity is currently tracked under for this Observer.
+
+	@method getZoneOfEntity
+	@within Observer
+	@param entity Entity -- The entity to get the zone for
+	@return Zone?
+]=]
+function Observer.getZoneOfEntity(self: Types.InternalObserver, entity: any): Types.Zone?
+	entity = References.entityOf(entity)
+
+	local data = Entities.entityData[entity]
+	if not data then
+		return nil
+	end
+
+	local zoneId = data.activeObserverMemberships[self.id]
+	if zoneId then
+		return Registry.zoneIdToZoneObj[zoneId]
+	end
+	return nil
+end
+
+--[=[ 
+	Returns the specific Zone a player is currently tracked under for this Observer.
+
+	@method getZoneOfPlayer
+	@within Observer
+	@param player Player -- The player to get the zone for
+	@return Zone?
+]=]
+function Observer.getZoneOfPlayer(self: Types.InternalObserver, player: Player): Types.Zone?
+	return self:getZoneOfEntity(player)
+end
+
+--[=[ 
+	Returns an array of all entities currently inside a specific zone attached to this observer.
+
+	@method getEntitiesInZone
+	@within Observer
+	@param zone Zone | Zones
+	@return { any }
+]=]
+function Observer.getEntitiesInZone(self: Types.InternalObserver, zone: Types.Zone | Types.Zones): { any }
+	return Snapshot.collect(self:iterEntitiesInZone(zone))
+end
+
+--[=[ 
+	Returns an array of all players currently inside a specific zone attached to this observer.
+
+	@method getPlayersInZone
+	@within Observer
+	@param zone Zone | Zones
+	@return { Player }
+]=]
+function Observer.getPlayersInZone(self: Types.InternalObserver, zone: Types.Zone | Types.Zones): { Player }
+	return Snapshot.collect(self:iterPlayersInZone(zone))
+end
+
+--[=[ 
+	Returns an iterator for all Zones currently attached to this observer.
+	Safe to use while zones are added and removed: those removed before the loop reaches them
+	are skipped, those added are not visited. Finishing the loop lets the next one reuse its memory.
+
+	@method iterZones
+	@within Observer
+	@return () -> Zone?
+]=]
+function Observer.iterZones(self: Types.InternalObserver): () -> Types.Zone?
+	local nextSlot = Snapshot.keys(slotObservers)
+	local observerId = self.id
+
+	return function(): Types.Zone?
+		while true do
+			local slot = nextSlot()
+			if not slot then
+				return nil
+			end
+
+			if not isAttached(slot, observerId) then
+				continue
+			end
+
+			local zone = Registry.zoneIdToZoneObj[ZoneShapes.zoneSlotIds[slot]]
+			if zone then
+				return zone
+			end
+		end
+	end
+end
+
+--[=[ 
+	Returns an iterator for all Groups currently monitored by this observer.
+	Safe to use while groups are added and removed: those removed before the loop reaches them
+	are skipped, those added are not visited. Finishing the loop lets the next one reuse its memory.
+
+	@method iterGroups
+	@within Observer
+	@return () -> Group?
+]=]
+function Observer.iterGroups(self: Types.InternalObserver): () -> Types.Group?
+	local nextGroup = Snapshot.keys(Registry.groups)
+	local observerId = self.id
+
+	return function(): Types.Group?
+		while true do
+			local _, group = nextGroup()
+			if not group or Links.subscribes(observerId, group.id) then
+				return group
+			end
+		end
+	end
+end
+
+--[=[ 
+	Iterates over all entities currently inside zones attached to this observer.
+	Yields both the Entity and the specific Zone they are in. Safe to use while entities enter and leave,
+	also when the loop yields.
+
+	@method iterEntitiesInside
+	@within Observer
+	@return () -> (Entity?, Zone?)
+]=]
+function Observer.iterEntitiesInside(self: Types.InternalObserver): () -> (any?, Types.Zone?)
+	return iterTracked(self, nil, false)
+end
+
+--[=[ 
+	Iterates over all players currently inside zones attached to this observer.
+	Yields both the Player and the specific Zone they are in. Safe to use while players enter and leave,
+	also when the loop yields.
+
+	@method iterPlayersInside
+	@within Observer
+	@return () -> (Player?, Zone?)
+]=]
+function Observer.iterPlayersInside(self: Types.InternalObserver): () -> (Player?, Types.Zone?)
+	return iterTracked(self, nil, true)
+end
+
+--[=[ 
+	Iterates over all entities currently inside a specific zone, or any zone of a Zones,
+	attached to this observer. Safe to use while entities enter and leave, also when the loop yields.
+
+	@method iterEntitiesInZone
+	@within Observer
+	@param zone Zone | Zones
+	@return () -> Entity?
+]=]
+function Observer.iterEntitiesInZone(self: Types.InternalObserver, zone: Types.Zone | Types.Zones): () -> Types.Entity?
+	local iterate = iterTracked(self, zoneIdsOf(zone), false)
+	return function(): Types.Entity?
+		return (iterate())
+	end
+end
+
+--[=[ 
+	Iterates over all players currently inside a specific zone, or any zone of a Zones,
+	attached to this observer. Safe to use while players enter and leave, also when the loop yields.
+
+	@method iterPlayersInZone
+	@within Observer
+	@param zone Zone | Zones
+	@return () -> Player?
+]=]
+function Observer.iterPlayersInZone(self: Types.InternalObserver, zone: Types.Zone | Types.Zones): () -> Player?
+	local iterate = iterTracked(self, zoneIdsOf(zone), true)
+	return function(): Player?
+		return (iterate())
+	end
+end
+
 --[=[ 
 	Fires when `destroy()` is called on the observer
 
@@ -470,13 +1233,6 @@ function Observer.destroy(self: Types.InternalObserver): ()
 
 	Wiring.removeObserver(self)
 	Destroyed.finish(self)
-end
-
-for name, method in ObserverEvents :: any do
-	(Observer :: any)[name] = method
-end
-for name, method in ObserverQueries :: any do
-	(Observer :: any)[name] = method
 end
 
 return Observer
