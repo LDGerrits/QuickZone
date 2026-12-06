@@ -1392,11 +1392,13 @@ return function(Tiniest: Tiniest)
 						function(item)
 							local part = if method == 'iterZones' then item:getReference() else item
 							part:Destroy()
+							Util.flush()
 						end,
 						function()
 							many(300, function(i)
 								Util.createPart({ CFrame = CFrame.new(spot(i)) }).Parent = folder
 							end)
+							Util.flush()
 						end
 					)).is(`Zones:{method}: ok`)
 				end)
@@ -2326,6 +2328,57 @@ return function(Tiniest: Tiniest)
 				Expect(QuickZone:getReferenceOfEntity(hrp)).is(hrp)
 			end)
 		end)
+	end)
+
+	Describe('Instance changes made from callbacks', function()
+		Test(
+			'Groups and containers follow parts a callback unparents, untags or adds, once the update is over.',
+			function()
+				withCleanup(function(track)
+					local position = Vector3.new(-49000, 0, 41000)
+					local tag = 'QZ_CALLBACK_CHANGES'
+					local tagged = Util.createPart({ Position = position })
+					tagged.Parent = workspace
+					tagged:AddTag(tag)
+					local plain = Util.createPart({ Position = position })
+					plain.Parent = workspace
+					track(tagged)
+					track(plain)
+					local folder = track(Instance.new('Folder'))
+					folder.Parent = workspace
+					local containerZones = track(Zone.fromChildren(folder))
+					local byTag = track(Group.fromTag(tag))
+					local clean = track(Group.new({ entities = { plain } }))
+					local zone = track(Zone.new(cube(position)))
+					local observer =
+						track(Observer.new({ zones = { zone }, groups = { byTag, clean }, safety = false }))
+					Util.flush()
+
+					local added: BasePart? = nil
+					local did = false
+					observer:onEnter(function()
+						if did then
+							return
+						end
+						did = true
+						plain.Parent = nil
+						tagged:RemoveTag(tag)
+						added = Util.createPart({ Position = position });
+						(added :: BasePart).Parent = folder
+					end)
+					QuickZone:update(1)
+					Util.flush()
+					QuickZone:update(1)
+
+					Expect(did).is(true)
+					Expect(clean:contains(plain)).is(false)
+					Expect(byTag:contains(tagged)).is(false)
+					Expect(#containerZones:getZones()).is(1)
+					Expect(containerZones:getZones()[1]:getReference()).is(added)
+					Expect(#observer:getEntitiesInside()).is(0)
+				end)
+			end
+		)
 	end)
 
 	Describe('Timing', function()

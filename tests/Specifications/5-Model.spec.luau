@@ -252,10 +252,35 @@ local function partsOf(container: ContainerModel): { [BasePart]: true }
 	return parts
 end
 
+local DEFERRED_SIGNALS = (function()
+	local model = Instance.new('Model')
+	local part = Instance.new('Part')
+	part.Parent = model
+	model.Parent = workspace
+	local fired = false
+	local connection = part.AncestryChanged:Connect(function()
+		fired = true
+	end)
+	model.Parent = nil
+	connection:Disconnect()
+	model:Destroy()
+	return not fired
+end)()
+
+local CHANGES_INSTANCES_LATE: { [string]: true } = {
+	unparentEntity = true,
+	reparentEntity = true,
+	addContainerPart = true,
+	removeContainerPart = true,
+	tagEntity = true,
+}
+
 local function reconcile(world: World, container: ContainerModel)
-	if container.destroyed then
+	-- A callback may not yield, so what it changed is looked at once it is over
+	if container.destroyed or world.callbackDepth > 0 then
 		return
 	end
+	Util.flush()
 	local current = {}
 	local expected = partsOf(container)
 	local seen = {}
@@ -414,6 +439,16 @@ local function connectObserver(world: World, model: ObserverModel)
 			'retargetZone',
 			'disconnectScopes',
 		}
+		if DEFERRED_SIGNALS then
+			-- Their effect on groups and containers comes once the update is over, which this model can't expect
+			local kept = {}
+			for _, candidate in names do
+				if not CHANGES_INSTANCES_LATE[candidate] then
+					table.insert(kept, candidate)
+				end
+			end
+			names = kept
+		end
 		world.callbackDepth += 1
 		world.changedInCallback = true
 		local name = names[rng:NextInteger(1, #names)]
@@ -1430,6 +1465,11 @@ local function checkConsistency(world: World)
 		return
 	end
 
+	Util.flush()
+	for _, container in liveContainers(world) do
+		reconcile(world, container)
+	end
+
 	local observerOf = {}
 	for _, model in liveObservers(world) do
 		local observer = model.observer
@@ -1735,6 +1775,7 @@ local function update(world: World)
 	end
 	record(world, `update{if world.mutating then ' with callbacks changing state' else ''}`)
 	world.changedInCallback = false
+	Util.flush()
 	QuickZone:update(1)
 	checkConsistency(world)
 end
@@ -1964,12 +2005,15 @@ return function(Tiniest: Tiniest)
 			function()
 				QuickZone:setFrameBudget(1000)
 				local failures = {}
+				-- The model steps QuickZone itself, and waits for signals in between, where a frame would tick it
+				QuickZone:setEnabled(false)
 				for seed = 1, 20 do
 					local failure = run(seed, 120)
 					if failure then
 						table.insert(failures, failure)
 					end
 				end
+				QuickZone:setEnabled(true)
 				QuickZone:setFrameBudget(1)
 
 				Expect(table.concat(failures, '\n\n')).is('')

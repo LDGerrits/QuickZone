@@ -104,6 +104,19 @@ end
 Util.SHAPES = { 'Block', 'Ball', 'Cylinder', 'Wedge', 'CornerWedge' }
 local SHAPES = Util.SHAPES
 
+-- Lets the signals queued by Deferred signal behaviour run, which a change to an instance only sets going.
+-- Deferring over and over without a frame in between hits an 80 deep limit, so every 40th takes a frame
+local flushes = 0
+function Util.flush()
+	flushes += 1
+	if flushes % 40 == 0 then
+		task.wait()
+		return
+	end
+	task.defer(coroutine.running())
+	coroutine.yield()
+end
+
 function Util.setOf(list: { any }): { [any]: true }
 	local set: { [any]: true } = {}
 	for _, value in list do
