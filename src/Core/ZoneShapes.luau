@@ -18,7 +18,7 @@ local clearRadius = LinearBVH.clearRadius
 local isPointInShape = Geometry.isPointInShape
 
 local INV_SQRT3 = 1 / math.sqrt(3)
--- Kept off every clear radius, so float rounding at a zone's face can't put a point on the wrong side
+-- Float rounding at a zone's face must not put a point on the wrong side of a clear radius
 local CLEAR_MARGIN = 1e-3
 
 local ZoneShapes = {}
@@ -74,7 +74,7 @@ local leafBoxes: Types.LeafBoxes = {
 	halfSizes = shapeFilledHalfSizes,
 }
 
--- Whether staleSlots may hold a slot. next() on a large emptied table scans every free node, so hot paths read this.
+-- next() on a large emptied table scans every free node
 local hasStale = false
 
 local staticCount = 0
@@ -311,7 +311,7 @@ function ZoneShapes.add(
 	deriveWorldShape(slot, halfSize, partsOf(cframe))
 end
 
--- Whether the slot already has this CFrame. Vector3 and CFrame both compare exactly, so this agrees with ==.
+-- Vector3 and CFrame both compare exactly, so this agrees with ==
 local function hasCFrame(slot: number, position: Vector3, right: Vector3, up: Vector3, back: Vector3): boolean
 	return shapePositions[slot] == position
 		and shapeRights[slot] == right
@@ -320,7 +320,6 @@ local function hasCFrame(slot: number, position: Vector3, right: Vector3, up: Ve
 end
 
 function ZoneShapes.set(slot: number, cframe: CFrame, halfSize: Vector3, shapeType: number, part: BasePart?)
-	-- A late property signal can write to a removed zone
 	if not shapeTypes[slot] then
 		return
 	end
