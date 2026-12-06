@@ -2157,6 +2157,112 @@ return function(Tiniest: Tiniest)
 		end)
 	end)
 
+	Describe('Timing', function()
+		Test('A few entities are checked at their update rate, not once every update.', function()
+			-- Over 64 updates of 1/64 s: one check at once, then the rate's share. No other test uses these rates
+			for rate, checks in { [7.5] = 8, [48.5] = 49 } do
+				withCleanup(function(track)
+					local position = Vector3.new(-48700, 0, 41000)
+					local reads = 0
+					local entity: any = setmetatable({}, {
+						__index = function(_, key): any
+							if key == 'Position' then
+								reads += 1
+								return position
+							end
+							return nil
+						end,
+					})
+					local zone = track(Zone.new(cube(position + AWAY)))
+					local group = track(Group.new({ entities = { entity }, autoClean = false }))
+					track(Observer.new({ zones = { zone }, groups = { group }, updateRate = rate, safety = false }))
+
+					reads = 0
+					for _ = 1, 64 do
+						QuickZone:update(1 / 64)
+					end
+
+					Expect(`{rate}: {reads}`).is(`{rate}: {checks}`)
+				end)
+			end
+		end)
+
+		Test('A frame budget that cuts updates short does not slow a bucket it skips below its rate.', function()
+			withCleanup(function(track)
+				local position = Vector3.new(-48750, 0, 41000)
+				local zone = track(Zone.new(cube(position + AWAY)))
+				local reads = {}
+				-- Two buckets, and a budget that only ever reaches one of them per update
+				for i, rate in { 9.5, 11.5 } do
+					reads[i] = 0
+					local entity: any = setmetatable({}, {
+						__index = function(_, key): any
+							if key == 'Position' then
+								reads[i] += 1
+								return position
+							end
+							return nil
+						end,
+					})
+					local group = track(Group.new({ entities = { entity }, autoClean = false }))
+					track(Observer.new({ zones = { zone }, groups = { group }, updateRate = rate, safety = false }))
+				end
+
+				QuickZone:setFrameBudget(1e-6)
+				reads[1], reads[2] = 0, 0
+				for _ = 1, 64 do
+					QuickZone:update(1 / 64)
+				end
+				QuickZone:setFrameBudget(1)
+
+				Expect(if reads[1] >= 9 and reads[2] >= 11 then 'kept' else `{reads[1]}, {reads[2]}`).is('kept')
+			end)
+		end)
+
+		Test('Auto-sync keeps its rate when updates fall a little short of the interval.', function()
+			withCleanup(function(track)
+				local position = Vector3.new(-48800, 0, 41000)
+				local part = Instance.new('Part')
+				part.Anchored = true
+				part.Position = position
+				part.Parent = workspace
+				track(part)
+				local zone = track(Zone.fromPart(part, { autoSync = true }))
+				QuickZone:setAutoSyncRate(64)
+
+				local syncs = 0
+				local last = zone:getCFrame()
+				for i = 1, 64 do
+					part.Position = position + Vector3.new(i, 0, 0)
+					QuickZone:update(1 / 64 - 1 / 4096)
+					if zone:getCFrame() ~= last then
+						last = zone:getCFrame()
+						syncs += 1
+					end
+				end
+				QuickZone:setAutoSyncRate(30)
+
+				Expect(syncs >= 62).is_true()
+			end)
+		end)
+
+		Test('setReference with a Player warns and changes nothing.', function()
+			withCleanup(function(track)
+				local entity = { Position = Vector3.new(-48900, 0, 41000) }
+				track(Group.new({ entities = { entity }, autoClean = false }))
+
+				local warnings = Util.captureWarnings(function()
+					QuickZone:setReference(entity, player)
+				end)
+
+				Expect(table.concat(warnings, ' | ')).is(
+					"Cannot use a Player as an entity's reference. Ignoring request."
+				)
+				Expect(QuickZone:getReferenceOfEntity(entity) == entity).is_true()
+			end)
+		end)
+	end)
+
 	Describe('Destroyed objects', function()
 		Test('A setter held from before an observer was destroyed still raises.', function()
 			local observer: any = Observer.new({ zones = {}, groups = {} })
