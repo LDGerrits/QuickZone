@@ -200,10 +200,10 @@ local function trackPlayer(player: Player, groupIds: { [number]: true }): Tracke
 			local data = Entities.entityData[hrp]
 			if data then
 				Occupancy.exitAll(hrp, data)
-				-- An exit callback may have changed the character, or brought this root in already
-				if character ~= state.character or state.hrp or not hrp:IsDescendantOf(workspace) then
-					return
-				end
+			end
+			-- An exit callback may have changed the character, or brought a root in already
+			if character ~= state.character or state.hrp or not hrp:IsDescendantOf(workspace) then
+				return
 			end
 			state.hrp = hrp
 
