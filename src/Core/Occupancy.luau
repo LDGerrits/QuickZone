@@ -6,14 +6,13 @@
 local Callbacks = require(script.Parent.Callbacks)
 local Entities = require(script.Parent.Entities)
 local Links = require(script.Parent.Links)
-local References = require(script.Parent.References)
 local Registry = require(script.Parent.Registry)
 local ZoneShapes = require(script.Parent.ZoneShapes)
 local Types = require(script.Parent.Parent.Types)
 local Snapshot = require(script.Parent.Parent.Utils.Snapshot)
 
 local entityData = Entities.entityData
-local entityToReference = References.entityToReference
+local entityToReference = Entities.entityToReference
 local groups = Registry.groups
 local observers = Registry.observers
 local isAttached = Links.isAttached
@@ -34,7 +33,7 @@ local leafHits = {} :: { number }
 local fire = Callbacks.fire
 
 local function referenceOf(entity: Types.Entity): any
-	return References.everLinked and entityToReference[entity] or entity
+	return Entities.everLinked and entityToReference[entity] or entity
 end
 
 local function addOccupant(zoneId: number)

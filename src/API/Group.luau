@@ -16,7 +16,6 @@ local Types = require(script.Parent.Parent.Types)
 local Config = require(script.Parent.Parent.Config)
 local Entities = require(script.Parent.Parent.Core.Entities)
 local Groups = require(script.Parent.Parent.Core.Groups)
-local References = require(script.Parent.Parent.Core.References)
 local Registry = require(script.Parent.Parent.Core.Registry)
 local Destroyed = require(script.Parent.Parent.Utils.Destroyed)
 local Log = require(script.Parent.Parent.Utils.Log)
@@ -319,7 +318,7 @@ function Group.getEntities(self: Types.InternalGroup): { any }
 	local members = self.members
 	local result = table.create(#members)
 	for i, entity in ipairs(members) do
-		result[i] = References.referenceOf(entity)
+		result[i] = Entities.referenceOf(entity)
 	end
 	return result
 end
@@ -345,7 +344,7 @@ function Group.iterEntities(self: Types.InternalGroup): () -> any?
 	return function()
 		local entity = nextEntity()
 		if entity ~= nil then
-			return References.referenceOf(entity)
+			return Entities.referenceOf(entity)
 		end
 		return nil
 	end

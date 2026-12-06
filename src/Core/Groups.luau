@@ -8,7 +8,6 @@ local Types = require(script.Parent.Parent.Types)
 local Entities = require(script.Parent.Entities)
 local GroupPresence = require(script.Parent.GroupPresence)
 local Occupancy = require(script.Parent.Occupancy)
-local References = require(script.Parent.References)
 local Registry = require(script.Parent.Registry)
 local Routing = require(script.Parent.Routing)
 local Destroyed = require(script.Parent.Parent.Utils.Destroyed)
@@ -26,7 +25,7 @@ local tracked = {} :: { [Player]: Tracked }
 local leaving = (setmetatable({}, { __mode = 'k' }) :: any) :: { [Player]: true }
 
 local groups = Registry.groups
-local isPlayer = References.isPlayer
+local isPlayer = Entities.isPlayer
 
 local Groups = {}
 
@@ -66,12 +65,11 @@ local function removeEntity(groupId: number, entity: Types.Entity)
 	if Entities.isGroupless(data) then
 		Routing.forget(entity, data)
 		Entities.drop(entity, data)
-		References.forget(entity)
 	end
 end
 
 local function isTrackedRoot(groupId: number, entity: Types.Entity): boolean
-	local reference = References.entityToReference[entity]
+	local reference = Entities.entityToReference[entity]
 	local state = if isPlayer(reference) then tracked[reference] else nil
 	return state ~= nil and (state.hrp :: any) == entity and state.groupIds[groupId] ~= nil
 end
@@ -149,7 +147,7 @@ local function trackPlayer(player: Player, groupIds: { [number]: true }): Tracke
 		local hrp = state.hrp
 		if hrp then
 			state.hrp = nil
-			References.release(player, hrp)
+			Entities.release(player, hrp)
 
 			for groupId in table.clone(state.groupIds) do
 				if state.hrp == hrp then
@@ -163,7 +161,7 @@ local function trackPlayer(player: Player, groupIds: { [number]: true }): Tracke
 				Occupancy.exitAll(hrp, data)
 			end
 			if state.hrp ~= hrp then
-				References.link(hrp, nil)
+				Entities.link(hrp, nil)
 				if Entities.entityData[hrp] then
 					Routing.recheck(hrp)
 				end
@@ -203,7 +201,7 @@ local function trackPlayer(player: Player, groupIds: { [number]: true }): Tracke
 			end
 			state.hrp = hrp
 
-			References.link(hrp, player)
+			Entities.link(hrp, player)
 			if Entities.entityData[hrp] then
 				Routing.recheck(hrp)
 			end
@@ -333,10 +331,10 @@ function stopTracking(player: Player)
 end
 
 local function removeMember(groupId: number, entity: Types.Entity)
-	local reference = References.entityToReference[entity]
+	local reference = Entities.entityToReference[entity]
 	if isPlayer(reference) then
 		removePlayer(groupId, reference)
-		if References.entityOf(reference) == entity then
+		if Entities.entityOf(reference) == entity then
 			return
 		end
 	end
@@ -351,7 +349,7 @@ function Groups.add(groupId: number, reference: any)
 	if isPlayer(reference) then
 		addPlayer(groupId, reference)
 	else
-		addEntity(groupId, References.entityOf(reference))
+		addEntity(groupId, Entities.entityOf(reference))
 	end
 end
 
@@ -367,7 +365,7 @@ function Groups.remove(groupId: number, reference: any)
 		return
 	end
 
-	removeMember(groupId, References.entityOf(reference))
+	removeMember(groupId, Entities.entityOf(reference))
 end
 
 function Groups.removeBulk(groupId: number, references: { any })
@@ -394,7 +392,7 @@ function Groups.clear(groupId: number)
 end
 
 function Groups.contains(groupId: number, reference: any): boolean
-	return Entities.isIn(References.entityOf(reference), groupId)
+	return Entities.isIn(Entities.entityOf(reference), groupId)
 		or (isPlayer(reference) and hasPlayer(groupId, reference))
 end
 
