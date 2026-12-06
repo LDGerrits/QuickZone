@@ -79,6 +79,26 @@ function Routing.leaveBucket(entity: Types.Entity, data: Types.EntityData)
 	data.bucketIndex = 0
 end
 
+local function openBucket(rate: number)
+	buckets[rate] = {}
+	bucketData[rate] = {}
+	bucketRestStamps[rate] = {}
+	bucketRestCenters[rate] = {}
+	bucketRestRadii[rate] = {}
+	table.insert(bucketList, rate)
+	table.sort(bucketList, function(a: number, b: number)
+		return a > b
+	end)
+end
+
+local function closeBucket(rate: number)
+	buckets[rate] = nil
+	bucketData[rate] = nil
+	bucketRestStamps[rate] = nil
+	bucketRestCenters[rate] = nil
+	bucketRestRadii[rate] = nil
+end
+
 local function disarmRest(data: Types.EntityData)
 	local stamps = bucketRestStamps[data.updateRate]
 	if stamps and data.bucketIndex > 0 then
@@ -132,15 +152,7 @@ local function processProfileChange(entity: Types.Entity, data: Types.EntityData
 
 		if maxRate > 0 then
 			if not buckets[maxRate] then
-				buckets[maxRate] = {}
-				bucketData[maxRate] = {}
-				bucketRestStamps[maxRate] = {}
-				bucketRestCenters[maxRate] = {}
-				bucketRestRadii[maxRate] = {}
-				table.insert(bucketList, maxRate)
-				table.sort(bucketList, function(a: number, b: number)
-					return a > b
-				end)
+				openBucket(maxRate)
 			end
 
 			local newBucket = buckets[maxRate]
@@ -261,11 +273,7 @@ function Routing.settle(onBucketDropped: (rate: number) -> ())
 	for i = #bucketList, 1, -1 do
 		local rate = bucketList[i]
 		if #buckets[rate] == 0 then
-			buckets[rate] = nil
-			bucketData[rate] = nil
-			bucketRestStamps[rate] = nil
-			bucketRestCenters[rate] = nil
-			bucketRestRadii[rate] = nil
+			closeBucket(rate)
 			onBucketDropped(rate)
 			table.remove(bucketList, i)
 		end

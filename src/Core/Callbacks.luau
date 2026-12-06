@@ -62,6 +62,19 @@ function Callbacks.connect(list: CallbackList, callback: Types.ObserverCallback)
 	end
 end
 
+local function call<A...>(callback: (A...) -> ...any, safety: boolean, ...: A...)
+	if safety then
+		task.spawn(callback, ...)
+	else
+		local ok, trace = xpcall(callback, withTraceback, ...)
+		if not ok then
+			task.spawn(error, trace, 0)
+		end
+	end
+end
+
+Callbacks.call = call
+
 function Callbacks.fire(
 	callbacks: CallbackList,
 	observerId: number,
@@ -92,14 +105,7 @@ function Callbacks.fire(
 			end
 		end
 
-		if safety then
-			task.spawn(callback, reference, zone, entity)
-		else
-			local ok, trace = xpcall(callback, withTraceback, reference, zone, entity)
-			if not ok then
-				task.spawn(error, trace, 0)
-			end
-		end
+		call(callback, safety, reference, zone, entity)
 	end
 
 	firing -= 1
@@ -113,17 +119,6 @@ end
 function Callbacks.restoreDepth(depth: number)
 	firing = depth
 	compactBlanked()
-end
-
-function Callbacks.call<A...>(callback: (A...) -> ...any, safety: boolean, ...: A...)
-	if safety then
-		task.spawn(callback, ...)
-	else
-		local ok, trace = xpcall(callback, withTraceback, ...)
-		if not ok then
-			task.spawn(error, trace, 0)
-		end
-	end
 end
 
 return Callbacks
