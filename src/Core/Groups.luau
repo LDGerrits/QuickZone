@@ -193,17 +193,30 @@ local function trackPlayer(player: Player, groupIds: { [number]: true }): Tracke
 		local hrp = character:FindFirstChild('HumanoidRootPart')
 
 		-- A character can be assigned before it is in the world; its AncestryChanged brings it back here
-		if hrp and hrp:IsA('BasePart') and hrp ~= state.hrp and hrp:IsDescendantOf(game) then
+		if hrp and hrp:IsA('BasePart') and hrp ~= state.hrp and hrp:IsDescendantOf(workspace) then
 			clearHrp()
+
+			-- Already in a group of its own, it leaves as an ordinary part and comes back as the player
+			local data = Entities.entityData[hrp]
+			if data then
+				Occupancy.exitAll(hrp, data)
+			end
+			-- An exit callback may have changed the character, or brought a root in already
+			if character ~= state.character or (state.hrp :: any) or not hrp:IsDescendantOf(workspace) then
+				return
+			end
 			state.hrp = hrp
 
 			References.link(hrp, player)
+			if Entities.entityData[hrp] then
+				Routing.recheck(hrp)
+			end
 
 			hrpConn = hrp.AncestryChanged:Connect(function()
-				if not hrp:IsDescendantOf(game) then
+				if not hrp:IsDescendantOf(workspace) then
 					clearHrp(hrp)
 					local current = state.character
-					if current and current:IsDescendantOf(game) then
+					if current and current:IsDescendantOf(workspace) then
 						checkHrp(current)
 					end
 				end
@@ -237,7 +250,7 @@ local function trackPlayer(player: Player, groupIds: { [number]: true }): Tracke
 
 		-- Put back into the world, a character keeps its HRP without ChildAdded
 		charAncestryConn = character.AncestryChanged:Connect(function()
-			if character:IsDescendantOf(game) then
+			if character:IsDescendantOf(workspace) then
 				checkHrp(character)
 			end
 		end)
