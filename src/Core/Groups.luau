@@ -40,6 +40,45 @@ local function unwatchAll(group: Types.InternalGroup)
 	table.clear(group.removalWatches)
 end
 
+local function join(entity: Types.Entity, groupId: number): boolean
+	if Entities.isIn(entity, groupId) then
+		return false
+	end
+
+	local data = Entities.getOrCreate(entity)
+	if not data then
+		return false
+	end
+	data.groups[groupId] = true
+
+	local group = groups[groupId]
+	local members = group.members
+	local idx = #members + 1
+	members[idx] = entity
+	group.memberIndices[entity] = idx
+	return true
+end
+
+local function leave(entity: Types.Entity, groupId: number)
+	local data = Entities.entityData[entity]
+	if data then
+		data.groups[groupId] = nil
+	end
+
+	local group = groups[groupId]
+	local indices = group and group.memberIndices
+	local idx = indices and indices[entity]
+	if idx then
+		local members = (group :: Types.InternalGroup).members
+		local lastIdx = #members
+		local lastEntity = members[lastIdx]
+		members[idx] = lastEntity
+		indices[lastEntity] = idx
+		members[lastIdx] = nil
+		indices[entity] = nil
+	end
+end
+
 local function removeEntity(groupId: number, entity: Types.Entity)
 	if not Entities.isIn(entity, groupId) then
 		return
@@ -54,7 +93,7 @@ local function removeEntity(groupId: number, entity: Types.Entity)
 	end
 
 	local data = Entities.entityData[entity] :: Types.EntityData
-	Entities.leave(entity, groupId)
+	leave(entity, groupId)
 
 	Scheduler.recheck(entity)
 
@@ -94,7 +133,7 @@ local function addEntity(groupId: number, entity: Types.Entity)
 		return
 	end
 
-	if not Entities.join(entity, groupId) then
+	if not join(entity, groupId) then
 		return
 	end
 
@@ -404,7 +443,8 @@ function Groups.destroy(group: Types.InternalGroup)
 	Groups.clear(groupId)
 	Occupancy.groupDestroyed(groupId)
 
-	Entities.dropGroup(group)
+	table.clear(group.members)
+	table.clear(group.memberIndices)
 	unwatchAll(group)
 	Registry.groups[groupId] = nil
 end

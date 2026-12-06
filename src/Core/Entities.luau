@@ -1,11 +1,10 @@
 --!strict
 
--- The tracking record of each entity, the groups it is in, and what callbacks call it, such as the player for their root.
+-- The tracking record of each entity, and what callbacks call it, such as the player for their root.
 
 local Config = require(script.Parent.Parent.Config)
 local Types = require(script.Parent.Parent.Types)
 local Log = require(script.Parent.Parent.Utils.Log)
-local Registry = require(script.Parent.Registry)
 
 local STRAT_POS = Config.Strategy.POS
 local STRAT_PRIM = Config.Strategy.PRIM
@@ -23,7 +22,6 @@ local Entities = {}
 Entities.entityData = {} :: { [Types.Entity]: Types.EntityData }
 
 local entityData = Entities.entityData
-local groups = Registry.groups
 
 local function strategyOf(entity: any): number?
 	if typeof(entity) == 'Instance' then
@@ -57,11 +55,6 @@ function Entities.canTrack(x: any): boolean
 	return strategyOf(x) ~= nil
 end
 
-function Entities.dropGroup(group: Types.InternalGroup)
-	table.clear(group.members)
-	table.clear(group.memberIndices)
-end
-
 function Entities.groupsOf(entity: Types.Entity): { [number]: true }?
 	local data = entityData[entity]
 	return data and data.groups
@@ -72,11 +65,7 @@ function Entities.isIn(entity: Types.Entity, groupId: number): boolean
 	return data ~= nil and data.groups[groupId] == true
 end
 
-function Entities.join(entity: Types.Entity, groupId: number): boolean
-	if Entities.isIn(entity, groupId) then
-		return false
-	end
-
+function Entities.getOrCreate(entity: Types.Entity): Types.EntityData?
 	local data = entityData[entity]
 	if not data then
 		local strat = strategyOf(entity)
@@ -86,7 +75,7 @@ function Entities.join(entity: Types.Entity, groupId: number): boolean
 				nil,
 				tostring(entity)
 			)
-			return false
+			return nil
 		end
 
 		local newData: Types.EntityData = {
@@ -110,35 +99,7 @@ function Entities.join(entity: Types.Entity, groupId: number): boolean
 		entityData[entity] = newData
 		data = newData
 	end
-	local memberOf = (data :: Types.EntityData).groups
-	memberOf[groupId] = true
-
-	local group = groups[groupId]
-	local members = group.members
-	local idx = #members + 1
-	members[idx] = entity
-	group.memberIndices[entity] = idx
-	return true
-end
-
-function Entities.leave(entity: Types.Entity, groupId: number)
-	local data = entityData[entity]
-	if data then
-		data.groups[groupId] = nil
-	end
-
-	local group = groups[groupId]
-	local indices = group and group.memberIndices
-	local idx = indices and indices[entity]
-	if idx then
-		local members = (group :: Types.InternalGroup).members
-		local lastIdx = #members
-		local lastEntity = members[lastIdx]
-		members[idx] = lastEntity
-		indices[lastEntity] = idx
-		members[lastIdx] = nil
-		indices[entity] = nil
-	end
+	return data
 end
 
 function Entities.isGroupless(data: Types.EntityData): boolean
