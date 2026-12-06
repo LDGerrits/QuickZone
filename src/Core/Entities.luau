@@ -71,9 +71,12 @@ function Entities.getOrCreate(entity: Types.Entity): Types.EntityData?
 		local strat = strategyOf(entity)
 		if not strat then
 			Log.nonFatal(
-				'Invalid entity (%s). Expected BasePart, Model, Bone, Attachment, Camera, or a valid EntityTable.',
+				'Invalid entity (%s). Expected BasePart, Model, Bone, Attachment, Camera, or a valid EntityTable.%s',
 				nil,
-				tostring(entity)
+				tostring(entity),
+				if type(entity) == 'table' and (entity :: any)[1] ~= nil
+					then ' To add several entities, use addBulk.'
+					else ''
 			)
 			return nil
 		end

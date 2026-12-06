@@ -20,6 +20,7 @@ local ZoneShapes = require(script.Parent.Parent.Core.ZoneShapes)
 local Types = require(script.Parent.Parent.Types)
 local Destroyed = require(script.Parent.Parent.Utils.Destroyed)
 local Log = require(script.Parent.Parent.Utils.Log)
+local Options = require(script.Parent.Parent.Utils.Options)
 local Snapshot = require(script.Parent.Parent.Utils.Snapshot)
 local Zone = require(script.Parent.Zone)
 local Zones = require(script.Parent.Zones)
@@ -39,10 +40,41 @@ local function isLiveZone(zone: any): boolean
 	return type(zone) == 'table' and (class == Zone or class == Zones)
 end
 
-local function checkZone(zone: any)
-	if not isLiveZone(zone) then
-		Log.fatal('Expected a live Zone or Zones, got %s.', nil, tostring(zone))
+local function describe(value: any): string
+	local class = type(value) == 'table' and getmetatable(value)
+	if Destroyed.isDestroyed(value) then
+		return 'a destroyed object'
+	elseif class == Zone then
+		return 'a Zone'
+	elseif class == Zones then
+		return 'a Zones'
+	elseif type(value) == 'table' and type(rawget(value, 'id')) == 'number' then
+		if Registry.groups[value.id] == value then
+			return 'a Group'
+		elseif Registry.observers[value.id] == value then
+			return 'an Observer'
+		end
 	end
+	return Log.describe(value)
+end
+
+local function checkZone(zone: any, where: string?)
+	if isLiveZone(zone) then
+		return
+	end
+
+	local hint = ''
+	local kind = describe(zone)
+	if kind == 'a Group' then
+		hint = ' Groups go in `groups = { ... }`, or observer:subscribe(group).'
+	elseif kind == 'an array' then
+		hint = ' Pass zones one at a time, or in `zones = { ... }` to Observer.new.'
+	elseif typeof(zone) == 'Instance' then
+		hint = if (zone :: Instance):IsA('BasePart')
+			then ' Make a zone from a part with Zone.fromPart(part).'
+			else ' Zone.fromChildren, fromDescendants and fromTag make zones from a container.'
+	end
+	Log.fatal('Expected a live Zone or Zones%s, got %s.%s', nil, if where then ' at ' .. where else '', kind, hint)
 end
 
 local function checkPriority(p: any): number
@@ -68,12 +100,41 @@ local function checkPrecision(n: any): number
 	return n
 end
 
-local function checkGroup(group: any)
+local function checkGroup(group: any, where: string?)
 	local isGroup = type(group) == 'table'
 		and type(group.id) == 'number'
 		and (Registry.groups[group.id] == group or Destroyed.isDestroyed(group))
-	if not isGroup then
-		Log.fatal('Expected a Group, got %s.', nil, tostring(group))
+	if isGroup then
+		return
+	end
+
+	local hint = ''
+	local kind = describe(group)
+	if kind == 'a Zone' or kind == 'a Zones' then
+		hint = ' Zones go in `zones = { ... }`, or observer:attach(zone).'
+	elseif kind == 'an array' then
+		hint = ' Subscribe to one Group at a time, or pass them in `groups = { ... }` to Observer.new.'
+	elseif typeof(group) == 'Instance' or kind == 'a table' then
+		hint = ' Put entities in a Group with Group.new({ entities = { ... } }) and subscribe to that.'
+	end
+	Log.fatal('Expected a Group%s, got %s.%s', nil, if where then ' at ' .. where else '', kind, hint)
+end
+
+local function isPlainTable(value: any): boolean
+	local kind = describe(value)
+	return kind == 'a table' or kind == 'an array'
+end
+
+local function checkList(option: string, list: any, expected: string)
+	if list and not isPlainTable(list) then
+		Log.fatal(
+			'Observer.new expects `%s` to be an array of %s, got %s. Write it as %s = { ... }.',
+			nil,
+			option,
+			expected,
+			describe(list),
+			option
+		)
 	end
 end
 
@@ -85,6 +146,8 @@ end
 
 local Observer = {}
 Observer.__index = Observer
+
+local OPTIONS = { 'groups', 'zones', 'priority', 'updateRate', 'precision', 'enabled', 'safety' }
 
 --[=[ 
 	Creates an Observer. Observers listen for entities subscribed Groups entering or exiting attached Zones.
@@ -132,16 +195,30 @@ function Observer.new(config: {
 	enabled: boolean?,
 	safety: boolean?,
 }?): Types.Observer
+	config = config or nil
+	if config then
+		local kind = describe(config)
+		if kind ~= 'a table' then
+			Log.fatal(
+				'Observer.new expects a config table like { zones = { zone }, groups = { group } }, got %s.',
+				nil,
+				kind
+			)
+		end
+		Options.warnUnknown('Observer.new', config, OPTIONS)
+	end
+	checkList('zones', config and config.zones, 'Zones')
+	checkList('groups', config and config.groups, 'Groups')
 	local priority = checkPriority(config and config.priority or 0)
 	local updateRate = checkUpdateRate(config and config.updateRate or Config.Observer.updateRate)
 	local precision = checkPrecision(config and config.precision or Config.Observer.precision)
 	local zones = config and config.zones
 	local groups = config and config.groups
-	for _, zone in (zones or {}) :: { any } do
-		checkZone(zone)
+	for key, zone in (zones or {}) :: { any } do
+		checkZone(zone, `zones[{key}]`)
 	end
-	for _, group in (groups or {}) :: { any } do
-		checkGroup(group)
+	for key, group in (groups or {}) :: { any } do
+		checkGroup(group, `groups[{key}]`)
 	end
 
 	local id = Registry.nextObserverId

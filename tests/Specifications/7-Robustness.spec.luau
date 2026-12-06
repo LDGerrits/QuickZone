@@ -2830,4 +2830,259 @@ return function(Tiniest: Tiniest)
 			end)
 		end)
 	end)
+
+	Describe('Setup mistakes', function()
+		local function errorOf(fn: () -> ()): string
+			local ok, err = pcall(fn :: () -> ...any)
+			return if ok then '' else tostring(err)
+		end
+
+		Test('A single zone or group where an array belongs is explained, not reported as a stray value.', function()
+			withCleanup(function(track)
+				local zone = track(Zone.new(cube(Vector3.new(-48000, 0, 40000))))
+				local group = track(Group.new())
+
+				local zonesMessage = errorOf(function()
+					Observer.new({ zones = zone :: any })
+				end)
+				Expect(string.find(zonesMessage, 'array of Zones, got a Zone', 1, true) ~= nil).is(true)
+				Expect(string.find(zonesMessage, 'zones = { ... }', 1, true) ~= nil).is(true)
+
+				local groupsMessage = errorOf(function()
+					Observer.new({ groups = group :: any })
+				end)
+				Expect(string.find(groupsMessage, 'array of Groups, got a Group', 1, true) ~= nil).is(true)
+			end)
+		end)
+
+		Test('A wrong element names its position and what it is.', function()
+			withCleanup(function(track)
+				local zone = track(Zone.new(cube(Vector3.new(-48000, 0, 40000))))
+				local group = track(Group.new())
+				local part = track(Util.createPart())
+
+				local swapped = errorOf(function()
+					Observer.new({ zones = { zone, group :: any } })
+				end)
+				Expect(string.find(swapped, 'at zones[2], got a Group', 1, true) ~= nil).is(true)
+				Expect(string.find(swapped, 'groups = { ... }', 1, true) ~= nil).is(true)
+
+				local raw = errorOf(function()
+					Observer.new({ zones = { part :: any } })
+				end)
+				Expect(string.find(raw, 'Zone.fromPart(part)', 1, true) ~= nil).is(true)
+
+				local zoneAsGroup = errorOf(function()
+					Observer.new({ groups = { zone :: any } })
+				end)
+				Expect(string.find(zoneAsGroup, 'Expected a Group at groups[1], got a Zone', 1, true) ~= nil).is(true)
+
+				local observer = track(Observer.new({ zones = {}, groups = {} }))
+				Expect(string.find(
+					errorOf(function()
+						observer:attach(group :: any)
+					end),
+					'got a Group',
+					1,
+					true
+				) ~= nil).is(true)
+				Expect(string.find(
+					errorOf(function()
+						observer:subscribe(zone :: any)
+					end),
+					'got a Zone',
+					1,
+					true
+				) ~= nil).is(true)
+			end)
+		end)
+
+		Test('Observer.new refuses a config that is not a table of options.', function()
+			withCleanup(function(track)
+				local zone = track(Zone.new(cube(Vector3.new(-48000, 0, 40000))))
+				Expect(string.find(
+					errorOf(function()
+						Observer.new(zone :: any)
+					end),
+					'expects a config table',
+					1,
+					true
+				) ~= nil).is(true)
+				Expect(string.find(
+					errorOf(function()
+						Observer.new({ zone } :: any)
+					end),
+					'got an array',
+					1,
+					true
+				) ~= nil).is(true)
+			end)
+		end)
+
+		Test('Unknown options warn with the likely spelling and are otherwise ignored.', function()
+			withCleanup(function(track)
+				local zone = track(Zone.new(cube(Vector3.new(-48000, 0, 40000))))
+				local group = track(Group.new())
+				local created: { any } = {}
+				local warnings = Util.captureWarnings(function()
+					table.insert(
+						created,
+						Observer.new({ zone = { zone }, group = { group }, updaterate = 5, priorty = 1 } :: any)
+					)
+					table.insert(created, Group.new({ entity = {}, autoclean = true } :: any))
+					table.insert(
+						created,
+						Zone.new({ cframe = CFrame.new(), size = Vector3.one, isdynamic = true } :: any)
+					)
+					table.insert(created, Zone.fromParts({}, { metadat = 1 } :: any))
+				end)
+				for _, object in created do
+					track(object)
+				end
+
+				local text = table.concat(warnings, '\n')
+				for _, expected in
+					{
+						"Observer.new ignores the unknown option 'zone'. Did you mean 'zones'?",
+						"Observer.new ignores the unknown option 'group'. Did you mean 'groups'?",
+						"Observer.new ignores the unknown option 'updaterate'. Did you mean 'updateRate'?",
+						"Observer.new ignores the unknown option 'priorty'. Its options are: groups, zones, priority,",
+						"Group.new ignores the unknown option 'autoclean'. Did you mean 'autoClean'?",
+						"Zone.new ignores the unknown option 'isdynamic'. Did you mean 'isDynamic'?",
+						"Zone.fromParts ignores the unknown option 'metadat'. Its options are: isDynamic, metadata, autoSync.",
+					}
+				do
+					Expect(string.find(text, expected, 1, true) ~= nil).is(true)
+				end
+				Expect(created[1]:getZones()).is_a('table')
+			end)
+		end)
+
+		Test('Each unknown option warns once, however many objects are made with it.', function()
+			withCleanup(function(track)
+				local warnings = Util.captureWarnings(function()
+					for _ = 1, 5 do
+						track(Group.new({ unknownOnlyHere = true } :: any))
+					end
+				end)
+				Expect(#warnings).is(1)
+			end)
+		end)
+
+		Test('Each call site of an unknown option is told once.', function()
+			withCleanup(function(track)
+				local warnings = Util.captureWarnings(function()
+					track(Group.new({ unknownSiteA = true } :: any))
+					track(Group.new({ unknownSiteA = true } :: any))
+				end)
+				Expect(#warnings).is(2)
+			end)
+		end)
+
+		Test('An array given as options does not hide the other unknown options.', function()
+			withCleanup(function(track)
+				local part = track(Util.createPart())
+				local short: any, long: any = { part }, { part, part }
+				short.entites, long.entites = {}, {}
+				local warnings = Util.captureWarnings(function()
+					for _, config in { short, long } do
+						track(Group.new(config))
+					end
+				end)
+				local text = table.concat(warnings, '\n')
+				Expect(
+					string.find(text, "unknown option 'entites'. Its options are: entities, autoClean.", 1, true) ~= nil
+				).is(true)
+				Expect(#warnings).is(2)
+			end)
+		end)
+
+		Test('False for zones, groups or entities means none, as before.', function()
+			withCleanup(function(track)
+				track(Observer.new({ zones = false :: any, groups = false :: any }))
+				track(Group.new({ entities = false :: any }))
+			end)
+		end)
+
+		Test('A destroyed zone is called destroyed.', function()
+			withCleanup(function()
+				local zone = Zone.new(cube(Vector3.new(-48000, 0, 40000)))
+				zone:destroy()
+				local message = errorOf(function()
+					Observer.new({ zones = { zone } })
+				end)
+				Expect(string.find(message, 'at zones[1], got a destroyed object', 1, true) ~= nil).is(true)
+			end)
+		end)
+
+		Test('A false config counts as no config.', function()
+			withCleanup(function(track)
+				local warnings = Util.captureWarnings(function()
+					track(Group.new(false :: any))
+					track(Observer.new(false :: any))
+				end)
+				Expect(#warnings).is(0)
+			end)
+		end)
+
+		Test('Correct options never warn.', function()
+			withCleanup(function(track)
+				local zone = track(Zone.new(cube(Vector3.new(-48000, 0, 40000))))
+				local group = track(Group.new())
+				local warnings = Util.captureWarnings(function()
+					track(Observer.new({
+						zones = { zone },
+						groups = { group },
+						priority = 1,
+						updateRate = 10,
+						precision = 0.5,
+						enabled = true,
+						safety = false,
+					}))
+					track(Group.new({ entities = {}, autoClean = false }))
+					track(Zone.fromParts({}, { isDynamic = true, metadata = 1, autoSync = false }))
+				end)
+				Expect(#warnings).is(0)
+			end)
+		end)
+
+		Test('A group config that is an array, or entities that are not, explain what to write.', function()
+			withCleanup(function(track)
+				local part = track(Util.createPart())
+				local warnings = Util.captureWarnings(function()
+					track(Group.new({ part } :: any))
+				end)
+				Expect(string.find(table.concat(warnings, '\n'), 'ignores the entries of an array', 1, true) ~= nil).is(
+					true
+				)
+
+				Expect(string.find(
+					errorOf(function()
+						Group.new({ entities = part :: any })
+					end),
+					'expects an array of entities',
+					1,
+					true
+				) ~= nil).is(true)
+
+				local group = track(Group.new())
+				Expect(string.find(
+					errorOf(function()
+						group:addBulk(part :: any)
+					end),
+					'group:add(entity)',
+					1,
+					true
+				) ~= nil).is(true)
+				Expect(string.find(
+					errorOf(function()
+						Zone.fromParts(part :: any)
+					end),
+					'Zone.fromPart(part)',
+					1,
+					true
+				) ~= nil).is(true)
+			end)
+		end)
+	end)
 end
