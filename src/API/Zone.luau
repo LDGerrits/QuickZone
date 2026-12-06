@@ -25,6 +25,7 @@ local Types = require(script.Parent.Parent.Types)
 local Destroyed = require(script.Parent.Parent.Utils.Destroyed)
 local Geometry = require(script.Parent.Parent.Utils.Geometry)
 local Log = require(script.Parent.Parent.Utils.Log)
+local Options = require(script.Parent.Parent.Utils.Options)
 local SyncMode = require(script.Parent.Parent.Utils.SyncMode)
 local TagWatcher = require(script.Parent.Parent.Utils.TagWatcher)
 local Zones = require(script.Parent.Zones)
@@ -201,6 +202,9 @@ Zone.__index = Zone
 
 type PartsConfig = Types.PartsConfig
 
+local ZONE_OPTIONS = { 'cframe', 'size', 'shape', 'reference', 'isDynamic', 'metadata', 'autoSync' }
+local PARTS_OPTIONS = { 'isDynamic', 'metadata', 'autoSync' }
+
 local function newZoneInternal(
 	cframe: CFrame,
 	size: Vector3,
@@ -280,6 +284,7 @@ function Zone.new(config: {
 	if type(config) ~= 'table' then
 		Log.fatal('Zone.new expects a config table, got %s.', nil, typeof(config))
 	end
+	Options.warnUnknown('Zone.new', config, ZONE_OPTIONS)
 
 	return newZoneInternal(
 		config.cframe,
@@ -319,6 +324,7 @@ end
 	@return Zone
 ]=]
 function Zone.fromPart(part: BasePart, config: PartsConfig?): Types.Zone
+	Options.warnUnknown('Zone.fromPart', config, PARTS_OPTIONS)
 	if typeof(part) ~= 'Instance' or not part:IsA('BasePart') then
 		Log.fatal('Zone.fromPart expects a BasePart, got %s.', nil, tostring(part))
 	end
@@ -389,6 +395,16 @@ end
 	@return Zones
 ]=]
 function Zone.fromParts(parts: { BasePart }, config: PartsConfig?): Types.Zones
+	if type(parts) ~= 'table' then
+		Log.fatal(
+			'Zone.fromParts expects an array of BaseParts, got %s. For one part use Zone.fromPart(part).',
+			nil,
+			if typeof(parts) == 'Instance'
+				then `the {(parts :: Instance).ClassName} '{(parts :: Instance).Name}'`
+				else typeof(parts)
+		)
+	end
+	Options.warnUnknown('Zone.fromParts', config, PARTS_OPTIONS)
 	local zones = Zones.new(config) :: Types.InternalZones
 	for _, part in parts do
 		if typeof(part) == 'Instance' and part:IsA('BasePart') then
@@ -410,6 +426,7 @@ end
 	@return Zones
 ]=]
 function Zone.fromChildren(parent: Instance, config: PartsConfig?): Types.Zones
+	Options.warnUnknown('Zone.fromChildren', config, PARTS_OPTIONS)
 	return fromContainer(config, parent.ChildAdded, parent.ChildRemoved, parent:GetChildren())
 end
 
@@ -429,6 +446,7 @@ end
 	@return Zones
 ]=]
 function Zone.fromDescendants(parent: Instance, config: PartsConfig?): Types.Zones
+	Options.warnUnknown('Zone.fromDescendants', config, PARTS_OPTIONS)
 	return fromContainer(config, parent.DescendantAdded, parent.DescendantRemoving, parent:GetDescendants())
 end
 
@@ -444,6 +462,7 @@ end
 	@return Zones
 ]=]
 function Zone.fromTag(tag: string, config: PartsConfig?): Types.Zones
+	Options.warnUnknown('Zone.fromTag', config, PARTS_OPTIONS)
 	local zones = Zones.new(config) :: Types.InternalZones
 
 	local containerConnections = {} :: { [Instance]: { RBXScriptConnection } }

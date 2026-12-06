@@ -19,6 +19,7 @@ local Groups = require(script.Parent.Parent.Core.Groups)
 local Registry = require(script.Parent.Parent.Core.Registry)
 local Destroyed = require(script.Parent.Parent.Utils.Destroyed)
 local Log = require(script.Parent.Parent.Utils.Log)
+local Options = require(script.Parent.Parent.Utils.Options)
 local Snapshot = require(script.Parent.Parent.Utils.Snapshot)
 local TagWatcher = require(script.Parent.Parent.Utils.TagWatcher)
 
@@ -51,10 +52,32 @@ end
 	@param config { entities: { Entity }?, autoClean: boolean? }?
 	@return Group
 ]=]
+local function checkEntityList(source: string, entities: any, single: string)
+	if type(entities) ~= 'table' then
+		Log.fatal(
+			'%s expects an array of entities, got %s. For one entity use %s, or wrap it in braces.',
+			nil,
+			source,
+			if typeof(entities) == 'Instance' then `the {entities.ClassName} '{entities.Name}'` else typeof(entities),
+			single
+		)
+	end
+end
+
+local OPTIONS = { 'entities', 'autoClean' }
+
 function Group.new(config: {
 	entities: { any }?,
 	autoClean: boolean?,
 }?): Types.Group<any>
+	if config ~= nil and type(config) ~= 'table' then
+		Log.fatal('Group.new expects a config table like { entities = { ... } }, got %s.', nil, typeof(config))
+	end
+	Options.warnUnknown('Group.new', config, OPTIONS)
+	if config and config.entities ~= nil then
+		checkEntityList('Group.new `entities`', config.entities, 'group:add(entity)')
+	end
+
 	local id = Registry.nextGroupId
 	Registry.nextGroupId += 1
 
@@ -238,6 +261,7 @@ end
 	@return Group
 ]=]
 function Group.addBulk(self: Types.InternalGroup, entities: { any }): Types.Group
+	checkEntityList('Group:addBulk', entities, 'group:add(entity)')
 	Groups.addBulk(self.id, entities)
 	return self
 end
@@ -266,6 +290,7 @@ end
 	@return Group
 ]=]
 function Group.removeBulk(self: Types.InternalGroup, entities: { any }): Types.Group
+	checkEntityList('Group:removeBulk', entities, 'group:remove(entity)')
 	Groups.removeBulk(self.id, entities)
 	return self
 end
