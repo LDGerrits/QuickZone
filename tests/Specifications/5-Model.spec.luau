@@ -12,14 +12,11 @@ local setOf = Util.setOf
 local QuickZone = require(ReplicatedStorage.QuickZone)
 local Types = require(ReplicatedStorage.QuickZone.Types)
 local Destroyed = require(ReplicatedStorage.QuickZone.Utils.Destroyed)
-local Callbacks = require(ReplicatedStorage.QuickZone.Core.Callbacks)
 local Entities = require(ReplicatedStorage.QuickZone.Core.Entities)
-local GroupPresence = require(ReplicatedStorage.QuickZone.Core.GroupPresence)
-local Links = require(ReplicatedStorage.QuickZone.Core.Links)
 local Groups = require(ReplicatedStorage.QuickZone.Core.Groups)
 local Occupancy = require(ReplicatedStorage.QuickZone.Core.Occupancy)
 local Registry = require(ReplicatedStorage.QuickZone.Core.Registry)
-local Routing = require(ReplicatedStorage.QuickZone.Core.Routing)
+local Scheduler = require(ReplicatedStorage.QuickZone.Core.Scheduler)
 local ZoneShapes = require(ReplicatedStorage.QuickZone.Core.ZoneShapes)
 local Zone = QuickZone.Zone
 local Group = QuickZone.Group
@@ -1610,7 +1607,7 @@ local function describeLeaves(zones: { [any]: any }, point: Vector3): string
 		table.insert(
 			parts,
 			`other leaf at slot {slot} ({if zone then describeZone(zone) else 'no zone'}, attached to observer ids {table.concat(
-				Links.slotObservers[slot] or {},
+				Registry.slotObservers[slot] or {},
 				','
 			)}): leaf {ZoneShapes.leafHitContains(slot, point)}`
 		)
@@ -1793,14 +1790,11 @@ end
 local function snapshotState(): { [string]: { [any]: true } }
 	local snapshot: { [string]: { [any]: true } } = {}
 	local modules: { [string]: any } = {
-		Callbacks = Callbacks,
 		Entities = Entities,
-		GroupPresence = GroupPresence,
-		Links = Links,
 		Groups = Groups,
 		Occupancy = Occupancy,
 		Registry = Registry,
-		Routing = Routing,
+		Scheduler = Scheduler,
 		ZoneShapes = ZoneShapes,
 	}
 	for moduleName, module in modules do

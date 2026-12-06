@@ -11,10 +11,9 @@ local Util = require(TestFolder.Util)
 
 local QuickZone = require(ReplicatedStorage.QuickZone)
 local Destroyed = require(ReplicatedStorage.QuickZone.Utils.Destroyed)
-local Links = require(ReplicatedStorage.QuickZone.Core.Links)
 local Occupancy = require(ReplicatedStorage.QuickZone.Core.Occupancy)
 local Registry = require(ReplicatedStorage.QuickZone.Core.Registry)
-local Routing = require(ReplicatedStorage.QuickZone.Core.Routing)
+local Scheduler = require(ReplicatedStorage.QuickZone.Core.Scheduler)
 local ZoneShapes = require(ReplicatedStorage.QuickZone.Core.ZoneShapes)
 local Zone = QuickZone.Zone
 local Group = QuickZone.Group
@@ -2712,7 +2711,7 @@ return function(Tiniest: Tiniest)
 			local observer = Observer.new({ zones = { zone }, groups = {} })
 			observer:destroy()
 
-			Expect(Links.slotObservers[(zone :: any).slot]).is(nil)
+			Expect(Registry.slotObservers[(zone :: any).slot]).is(nil)
 			zone:destroy()
 		end)
 
@@ -2721,8 +2720,8 @@ return function(Tiniest: Tiniest)
 			local zoneB = Zone.new({ cframe = CFrame.new(9100, 0, 9500), size = Vector3.one * 10 })
 			local observer = Observer.new({ zones = { zoneA, zoneB }, groups = {} })
 
-			local listA = Links.slotObservers[(zoneA :: any).slot]
-			local listB = Links.slotObservers[(zoneB :: any).slot]
+			local listA = Registry.slotObservers[(zoneA :: any).slot]
+			local listB = Registry.slotObservers[(zoneB :: any).slot]
 			Expect(listA ~= nil and rawequal(listA, listB)).is(true)
 
 			observer:destroy()
@@ -3007,14 +3006,14 @@ return function(Tiniest: Tiniest)
 			local group = Group.new({ entities = { entity }, autoClean = false })
 			local observer = Observer.new({ groups = { group }, updateRate = rateOfNoOtherTest, safety = false })
 			QuickZone:update(1)
-			local hadBucket = Routing.buckets[rateOfNoOtherTest] ~= nil
+			local hadBucket = Scheduler.buckets[rateOfNoOtherTest] ~= nil
 
 			group:remove(entity)
 			QuickZone:update(1)
 
 			Expect(hadBucket).is(true)
-			Expect(Routing.buckets[rateOfNoOtherTest]).is(nil)
-			Expect(table.find(Routing.bucketList, rateOfNoOtherTest)).is(nil)
+			Expect(Scheduler.buckets[rateOfNoOtherTest]).is(nil)
+			Expect(table.find(Scheduler.bucketList, rateOfNoOtherTest)).is(nil)
 
 			observer:destroy()
 			group:destroy()

@@ -6,10 +6,9 @@ local Players = game:GetService('Players')
 
 local Types = require(script.Parent.Parent.Types)
 local Entities = require(script.Parent.Entities)
-local GroupPresence = require(script.Parent.GroupPresence)
 local Occupancy = require(script.Parent.Occupancy)
 local Registry = require(script.Parent.Registry)
-local Routing = require(script.Parent.Routing)
+local Scheduler = require(script.Parent.Scheduler)
 local Destroyed = require(script.Parent.Parent.Utils.Destroyed)
 local Log = require(script.Parent.Parent.Utils.Log)
 
@@ -41,6 +40,45 @@ local function unwatchAll(group: Types.InternalGroup)
 	table.clear(group.removalWatches)
 end
 
+local function join(entity: Types.Entity, groupId: number): boolean
+	if Entities.isIn(entity, groupId) then
+		return false
+	end
+
+	local data = Entities.getOrCreate(entity)
+	if not data then
+		return false
+	end
+	data.groups[groupId] = true
+
+	local group = groups[groupId]
+	local members = group.members
+	local idx = #members + 1
+	members[idx] = entity
+	group.memberIndices[entity] = idx
+	return true
+end
+
+local function leave(entity: Types.Entity, groupId: number)
+	local data = Entities.entityData[entity]
+	if data then
+		data.groups[groupId] = nil
+	end
+
+	local group = groups[groupId]
+	local indices = group and group.memberIndices
+	local idx = indices and indices[entity]
+	if idx then
+		local members = (group :: Types.InternalGroup).members
+		local lastIdx = #members
+		local lastEntity = members[lastIdx]
+		members[idx] = lastEntity
+		indices[lastEntity] = idx
+		members[lastIdx] = nil
+		indices[entity] = nil
+	end
+end
+
 local function removeEntity(groupId: number, entity: Types.Entity)
 	if not Entities.isIn(entity, groupId) then
 		return
@@ -55,15 +93,15 @@ local function removeEntity(groupId: number, entity: Types.Entity)
 	end
 
 	local data = Entities.entityData[entity] :: Types.EntityData
-	Entities.leave(entity, groupId)
+	leave(entity, groupId)
 
-	Routing.recheck(entity)
+	Scheduler.recheck(entity)
 
 	Occupancy.exitUnsubscribed(entity, data)
-	GroupPresence.groupsChanged(entity)
+	Occupancy.groupsChanged(entity)
 
 	if Entities.isGroupless(data) then
-		Routing.forget(entity, data)
+		Scheduler.forget(entity, data)
 		Entities.drop(entity, data)
 	end
 end
@@ -95,18 +133,18 @@ local function addEntity(groupId: number, entity: Types.Entity)
 		return
 	end
 
-	if not Entities.join(entity, groupId) then
+	if not join(entity, groupId) then
 		return
 	end
 
-	Routing.recheck(entity)
+	Scheduler.recheck(entity)
 
 	local group = groups[groupId]
 	if group.autoClean then
 		watchRemoval(group, entity)
 	end
 
-	GroupPresence.groupsChanged(entity)
+	Occupancy.groupsChanged(entity)
 end
 
 function Groups.setAutoClean(groupId: number, enabled: boolean)
@@ -163,7 +201,7 @@ local function trackPlayer(player: Player, groupIds: { [number]: true }): Tracke
 			if state.hrp ~= hrp then
 				Entities.link(hrp, nil)
 				if Entities.entityData[hrp] then
-					Routing.recheck(hrp)
+					Scheduler.recheck(hrp)
 				end
 			end
 		end
@@ -203,7 +241,7 @@ local function trackPlayer(player: Player, groupIds: { [number]: true }): Tracke
 
 			Entities.link(hrp, player)
 			if Entities.entityData[hrp] then
-				Routing.recheck(hrp)
+				Scheduler.recheck(hrp)
 			end
 
 			hrpConn = hrp.AncestryChanged:Connect(function()
@@ -403,9 +441,10 @@ end
 function Groups.destroy(group: Types.InternalGroup)
 	local groupId = group.id
 	Groups.clear(groupId)
-	GroupPresence.groupDestroyed(groupId)
+	Occupancy.groupDestroyed(groupId)
 
-	Entities.dropGroup(group)
+	table.clear(group.members)
+	table.clear(group.memberIndices)
 	unwatchAll(group)
 	Registry.groups[groupId] = nil
 end

@@ -3,12 +3,11 @@
 local RunService = game:GetService('RunService')
 
 local Config = require(script.Parent.Parent.Config)
-local Links = require(script.Parent.Links)
 local Registry = require(script.Parent.Registry)
 local ZoneShapes = require(script.Parent.ZoneShapes)
 local Types = require(script.Parent.Parent.Types)
 
-local slotObservers = Links.slotObservers
+local slotObservers = Registry.slotObservers
 local zoneIdToZoneObj = Registry.zoneIdToZoneObj
 local zoneSlotIds = ZoneShapes.zoneSlotIds
 local shapeTypes = ZoneShapes.shapeTypes

@@ -11,12 +11,10 @@ local Players = game:GetService('Players')
 local RunService = game:GetService('RunService')
 
 local Config = require(script.Parent.Parent.Config)
-local Callbacks = require(script.Parent.Parent.Core.Callbacks)
 local Entities = require(script.Parent.Parent.Core.Entities)
-local GroupPresence = require(script.Parent.Parent.Core.GroupPresence)
-local Links = require(script.Parent.Parent.Core.Links)
+local Occupancy = require(script.Parent.Parent.Core.Occupancy)
 local Registry = require(script.Parent.Parent.Core.Registry)
-local Routing = require(script.Parent.Parent.Core.Routing)
+local Scheduler = require(script.Parent.Parent.Core.Scheduler)
 local Wiring = require(script.Parent.Parent.Core.Wiring)
 local ZoneShapes = require(script.Parent.Parent.Core.ZoneShapes)
 local Types = require(script.Parent.Parent.Types)
@@ -30,10 +28,10 @@ local isPlayer = Entities.isPlayer
 local checkCallback = Log.checkCallback
 local leavesAtPoint = ZoneShapes.leavesAtPoint
 local leafHitContains = ZoneShapes.leafHitContains
-local isAttached = Links.isAttached
+local isAttached = Registry.isAttached
 
 local IS_CLIENT = RunService:IsClient()
-local slotObservers = Links.slotObservers
+local slotObservers = Registry.slotObservers
 local queryHits = {} :: { number }
 
 local function isLiveZone(zone: any): boolean
@@ -352,7 +350,7 @@ function Observer.setPriority(self: Types.InternalObserver, p: number): Types.Ob
 	checkHeldSetter(self, 'setPriority')
 	if self.priority ~= priority then
 		self.priority = priority
-		Routing.recheckAll()
+		Scheduler.recheckAll()
 	end
 	return self
 end
@@ -372,7 +370,7 @@ function Observer.setUpdateRate(self: Types.InternalObserver, hz: number): Types
 	checkHeldSetter(self, 'setUpdateRate')
 	if self.updateRate ~= updateRate then
 		self.updateRate = updateRate
-		Routing.rerouteObserver(self.id)
+		Scheduler.rerouteObserver(self.id)
 	end
 	return self
 end
@@ -391,7 +389,7 @@ function Observer.setPrecision(self: Types.InternalObserver, n: number): Types.O
 	checkHeldSetter(self, 'setPrecision')
 	if self.precisionSq ~= precisionSq then
 		self.precisionSq = precisionSq
-		Routing.rerouteObserver(self.id)
+		Scheduler.rerouteObserver(self.id)
 	end
 	return self
 end
@@ -500,11 +498,11 @@ local function groupEvent(
 ): () -> ()
 	checkCallback(callback)
 	local observerId = self.id
-	local fire: GroupPresence.OnPresence = function(_, group, zone, entity)
-		Callbacks.call(callback, callsSafely(observerId), group, zone, entity)
+	local fire: Occupancy.OnPresence = function(_, group, zone, entity)
+		Occupancy.call(callback, callsSafely(observerId), group, zone, entity)
 	end
-	local ignore: GroupPresence.OnPresence = function() end
-	return GroupPresence.track(self, if onArrive then fire else ignore, if onArrive then ignore else fire)
+	local ignore: Occupancy.OnPresence = function() end
+	return Occupancy.trackGroupPresence(self, if onArrive then fire else ignore, if onArrive then ignore else fire)
 end
 
 local function cleanupStore()
@@ -620,7 +618,7 @@ end
 ]=]
 function Observer.onEnter(self: Types.InternalObserver, callback: (any, Types.Zone, Types.Entity) -> ()): () -> ()
 	checkCallback(callback)
-	return Callbacks.connect(self.enteredCallbacks, callback)
+	return Occupancy.connect(self.enteredCallbacks, callback)
 end
 
 --[=[ 
@@ -634,7 +632,7 @@ end
 ]=]
 function Observer.onExit(self: Types.InternalObserver, callback: (any, Types.Zone, Types.Entity) -> ()): () -> ()
 	checkCallback(callback)
-	return Callbacks.connect(self.exitedCallbacks, callback)
+	return Occupancy.connect(self.exitedCallbacks, callback)
 end
 
 --[=[
@@ -800,15 +798,15 @@ function Observer.observeGroup(
 	local observerId = self.id
 	local store = cleanupStore()
 
-	local disconnectTracker = GroupPresence.track(self, function(groupId, group, zone, entity)
+	local disconnectTracker = Occupancy.trackGroupPresence(self, function(groupId, group, zone, entity)
 		local generation = store.enter(groupId)
-		Callbacks.call(function()
+		Occupancy.call(function()
 			store.keepOrRun(groupId, generation, callback(group, zone, entity))
 		end, callsSafely(observerId))
 	end, function(groupId)
 		local cleanup = store.exit(groupId)
 		if cleanup then
-			Callbacks.call(cleanup, callsSafely(observerId))
+			Occupancy.call(cleanup, callsSafely(observerId))
 		end
 	end)
 
@@ -870,7 +868,7 @@ end
 ]=]
 function Observer.onTransition(self: Types.InternalObserver, callback: (any, Types.Zone, Types.Entity) -> ()): () -> ()
 	checkCallback(callback)
-	return Callbacks.connect(self.transitionedCallbacks, callback)
+	return Occupancy.connect(self.transitionedCallbacks, callback)
 end
 
 --[=[ 
@@ -1133,7 +1131,7 @@ function Observer.iterGroups(self: Types.InternalObserver): () -> Types.Group?
 	return function(): Types.Group?
 		while true do
 			local _, group = nextGroup()
-			if not group or Links.subscribes(observerId, group.id) then
+			if not group or Registry.subscribes(observerId, group.id) then
 				return group
 			end
 		end

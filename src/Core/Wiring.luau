@@ -1,20 +1,82 @@
+--!native
 --!strict
 
 -- Operations that touch several modules in a fixed order, so the API files call one function and cannot skip a step.
 
 local Types = require(script.Parent.Parent.Types)
 local Entities = require(script.Parent.Entities)
-local GroupPresence = require(script.Parent.GroupPresence)
-local Links = require(script.Parent.Links)
 local Occupancy = require(script.Parent.Occupancy)
 local Registry = require(script.Parent.Registry)
-local Routing = require(script.Parent.Routing)
+local Scheduler = require(script.Parent.Scheduler)
 local ZoneShapes = require(script.Parent.ZoneShapes)
 local Destroyed = require(script.Parent.Parent.Utils.Destroyed)
 
 local observers = Registry.observers
+local groups = Registry.groups
+local slotObservers = Registry.slotObservers
+local slotSoleObserver = Registry.slotSoleObserver
+local soleLists = Registry.soleLists
+local isAttached = Registry.isAttached
 
 local Wiring = {}
+
+local function soleListOf(observerId: number): { number }
+	local list = soleLists[observerId]
+	if not list then
+		list = table.freeze({ observerId })
+		soleLists[observerId] = list
+	end
+	return list
+end
+
+local function link(slot: number, observerId: number): boolean
+	local attached = slotObservers[slot]
+	if not attached then
+		slotObservers[slot] = soleListOf(observerId)
+		slotSoleObserver[slot] = observerId
+		return true
+	end
+
+	if table.find(attached, observerId) then
+		return false
+	end
+	if #attached == 1 then
+		slotObservers[slot] = { attached[1], observerId }
+		slotSoleObserver[slot] = nil
+	else
+		table.insert(attached, observerId)
+	end
+	return true
+end
+
+local function unlink(slot: number, observerId: number): boolean
+	local attached = slotObservers[slot]
+	local idx = attached and table.find(attached, observerId)
+	if not attached or not idx then
+		return false
+	end
+
+	local count = #attached
+	if count == 1 then
+		slotObservers[slot] = nil
+		slotSoleObserver[slot] = nil
+	elseif count == 2 then
+		local remaining = if idx == 1 then attached[2] else attached[1]
+		slotObservers[slot] = soleListOf(remaining)
+		slotSoleObserver[slot] = remaining
+	else
+		attached[idx] = attached[count]
+		attached[count] = nil
+	end
+	return true
+end
+
+local function unlinkAll(slot: number): { number }?
+	local attached = slotObservers[slot]
+	slotObservers[slot] = nil
+	slotSoleObserver[slot] = nil
+	return attached
+end
 
 local function disconnectFromGroup(observerId: number, groupId: number)
 	for _, entity in table.clone(Registry.groups[groupId].members) do
@@ -23,7 +85,7 @@ local function disconnectFromGroup(observerId: number, groupId: number)
 			continue
 		end
 
-		Routing.recheck(entity)
+		Scheduler.recheck(entity)
 
 		local observer = observers[observerId]
 		if observer and observer.enabled and Occupancy.isSubscribed(entity, observerId) then
@@ -35,15 +97,15 @@ local function disconnectFromGroup(observerId: number, groupId: number)
 end
 
 function Wiring.attach(slot: number, observerId: number)
-	if Links.attach(slot, observerId) then
-		Routing.changeZoneCount(observerId, ZoneShapes.isDynamic(slot), 1)
+	if link(slot, observerId) then
+		Scheduler.changeZoneCount(observerId, ZoneShapes.isDynamic(slot), 1)
 		ZoneShapes.touch(slot)
 	end
 end
 
 function Wiring.detach(slot: number, observerId: number)
-	if Links.detach(slot, observerId) then
-		Routing.changeZoneCount(observerId, ZoneShapes.isDynamic(slot), -1)
+	if unlink(slot, observerId) then
+		Scheduler.changeZoneCount(observerId, ZoneShapes.isDynamic(slot), -1)
 		ZoneShapes.touch(slot)
 	end
 end
@@ -55,11 +117,11 @@ function Wiring.setZoneDynamic(slot: number, isDynamic: boolean)
 
 	ZoneShapes.setDynamic(slot, isDynamic)
 
-	local attached = Links.slotObservers[slot]
+	local attached = slotObservers[slot]
 	if attached then
 		for _, observerId in attached do
-			Routing.changeZoneCount(observerId, not isDynamic, -1)
-			Routing.changeZoneCount(observerId, isDynamic, 1)
+			Scheduler.changeZoneCount(observerId, not isDynamic, -1)
+			Scheduler.changeZoneCount(observerId, isDynamic, 1)
 		end
 	end
 end
@@ -83,8 +145,8 @@ function Wiring.removeZone(zone: Types.InternalZone)
 	local slot = zone.slot
 
 	local isDynamic = ZoneShapes.isDynamic(slot)
-	for _, observerId in (Links.detachAll(slot) or {}) :: { number } do
-		Routing.changeZoneCount(observerId, isDynamic, -1)
+	for _, observerId in (unlinkAll(slot) or {}) :: { number } do
+		Scheduler.changeZoneCount(observerId, isDynamic, -1)
 	end
 	Occupancy.leaveZone(id)
 
@@ -105,19 +167,22 @@ function Wiring.destroyZones(zoneIds: { number }, destroy: () -> ())
 end
 
 function Wiring.subscribe(observerId: number, groupId: number)
-	Links.subscribe(observerId, groupId)
+	groups[groupId].subscribers[observerId] = true
 
 	for _, entity in Registry.groups[groupId].members do
-		Routing.recheck(entity)
+		Scheduler.recheck(entity)
 	end
 
-	GroupPresence.subscriptionChanged(observerId, groupId)
+	Occupancy.subscriptionChanged(observerId, groupId)
 end
 
 function Wiring.unsubscribe(observerId: number, groupId: number)
-	Links.unsubscribe(observerId, groupId)
+	local group = groups[groupId]
+	if group then
+		group.subscribers[observerId] = nil
+	end
 	disconnectFromGroup(observerId, groupId)
-	GroupPresence.subscriptionChanged(observerId, groupId)
+	Occupancy.subscriptionChanged(observerId, groupId)
 end
 
 function Wiring.addObserver(observer: Types.InternalObserver)
@@ -129,15 +194,17 @@ function Wiring.removeObserver(observer: Types.InternalObserver)
 	Wiring.setEnabled(observerId, false)
 	Occupancy.exitObserver(observer)
 
-	Routing.rerouteObserver(observerId)
-	Links.unsubscribeAll(observerId)
+	Scheduler.rerouteObserver(observerId)
+	for _, group in groups do
+		group.subscribers[observerId] = nil
+	end
 
-	for slot in Links.slotObservers do
-		if Links.isAttached(slot, observerId) then
+	for slot in slotObservers do
+		if isAttached(slot, observerId) then
 			Wiring.detach(slot, observerId)
 		end
 	end
-	Links.dropSoleList(observerId)
+	soleLists[observerId] = nil
 
 	observers[observerId] = nil
 	observer.enteredCallbacks = {}
@@ -153,17 +220,17 @@ function Wiring.setEnabled(observerId: number, enabled: boolean)
 	end
 
 	observer.enabled = enabled
-	Routing.recheckAll()
+	Scheduler.recheckAll()
 
 	if not enabled then
 		for groupId in table.clone(Registry.groups) do
-			if Links.subscribes(observerId, groupId) then
+			if Registry.subscribes(observerId, groupId) then
 				disconnectFromGroup(observerId, groupId)
 			end
 		end
 	end
 
-	Routing.rerouteObserver(observerId)
+	Scheduler.rerouteObserver(observerId)
 end
 
 return Wiring

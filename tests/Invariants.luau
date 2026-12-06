@@ -3,10 +3,9 @@ local ReplicatedStorage = game:GetService('ReplicatedStorage')
 
 local QuickZoneFolder = ReplicatedStorage.QuickZone
 local Entities = require(QuickZoneFolder.Core.Entities)
-local Links = require(QuickZoneFolder.Core.Links)
 local Occupancy = require(QuickZoneFolder.Core.Occupancy)
 local Registry = require(QuickZoneFolder.Core.Registry)
-local Routing = require(QuickZoneFolder.Core.Routing)
+local Scheduler = require(QuickZoneFolder.Core.Scheduler)
 local ZoneShapes = require(QuickZoneFolder.Core.ZoneShapes)
 
 local MAX_PROBLEMS = 5
@@ -90,7 +89,7 @@ function Invariants.check(): string?
 
 	local staticCount = {} :: { [number]: number }
 	local dynamicCount = {} :: { [number]: number }
-	for slot, attached in Links.slotObservers do
+	for slot, attached in Registry.slotObservers do
 		if not zoneSlots[slot] then
 			problem(`slot {slot} has observers but no zone`)
 		end
@@ -107,16 +106,16 @@ function Invariants.check(): string?
 			counts[observerId] = (counts[observerId] or 0) + 1
 		end
 		local sole = if #attached == 1 then attached[1] else nil
-		if Links.slotSoleObserver[slot] ~= sole then
-			problem(`slot {slot} caches sole observer {Links.slotSoleObserver[slot]}, expected {sole}`)
+		if Registry.slotSoleObserver[slot] ~= sole then
+			problem(`slot {slot} caches sole observer {Registry.slotSoleObserver[slot]}, expected {sole}`)
 		end
-		if (sole ~= nil) ~= rawequal(attached, Links.soleLists[attached[1]]) then
+		if (sole ~= nil) ~= rawequal(attached, Registry.soleLists[attached[1]]) then
 			problem(
 				`slot {slot} has a list of {#attached} that is {if sole then 'not ' else ''}its observer's shared list`
 			)
 		end
 	end
-	for observerId, list in Links.soleLists do
+	for observerId, list in Registry.soleLists do
 		if not observers[observerId] then
 			problem(`observer {observerId} has a shared list after it was destroyed`)
 		end
@@ -124,8 +123,8 @@ function Invariants.check(): string?
 			problem(`observer {observerId} has a shared list that changed`)
 		end
 	end
-	for slot in Links.slotSoleObserver do
-		if not Links.slotObservers[slot] then
+	for slot in Registry.slotSoleObserver do
+		if not Registry.slotObservers[slot] then
 			problem(`slot {slot} caches a sole observer without an observer list`)
 		end
 	end
@@ -190,7 +189,7 @@ function Invariants.check(): string?
 		end
 	end
 
-	for _, dirty in { Routing.dirtyProfiles, Routing.dirtyTopology } do
+	for _, dirty in { Scheduler.dirtyProfiles, Scheduler.dirtyTopology } do
 		for entity in dirty do
 			if not entityData[entity] then
 				problem(`{entity} is marked dirty without data`)
@@ -198,7 +197,7 @@ function Invariants.check(): string?
 		end
 	end
 	for entity, data in entityData do
-		if Routing.dirtyProfiles[entity] then
+		if Scheduler.dirtyProfiles[entity] then
 			continue
 		end
 		local expected = {}
@@ -219,7 +218,7 @@ function Invariants.check(): string?
 		if data.updateRate ~= maxRate or (maxRate > 0 and data.precisionSq ~= minPrecisionSq) then
 			problem(`{entity} has rate {data.updateRate} and precision {data.precisionSq}, expected {maxRate}`)
 		end
-		if Routing.dirtyTopology[entity] then
+		if Scheduler.dirtyTopology[entity] then
 			continue
 		end
 		local needsStatic, needsDynamic = false, false
@@ -234,14 +233,14 @@ function Invariants.check(): string?
 	end
 
 	local seenRates = {}
-	for i, rate in Routing.bucketList do
-		if seenRates[rate] or not Routing.buckets[rate] or (i > 1 and Routing.bucketList[i - 1] <= rate) then
-			problem(`bucket list {table.concat(Routing.bucketList, ',')} is not sorted, unique and backed`)
+	for i, rate in Scheduler.bucketList do
+		if seenRates[rate] or not Scheduler.buckets[rate] or (i > 1 and Scheduler.bucketList[i - 1] <= rate) then
+			problem(`bucket list {table.concat(Scheduler.bucketList, ',')} is not sorted, unique and backed`)
 			break
 		end
 		seenRates[rate] = true
 	end
-	for rate, bucket in Routing.buckets do
+	for rate, bucket in Scheduler.buckets do
 		if not seenRates[rate] then
 			problem(`bucket {rate} is missing from the bucket list`)
 		end
@@ -254,7 +253,7 @@ function Invariants.check(): string?
 	end
 	for entity, data in entityData do
 		if data.updateRate > 0 then
-			local bucket = Routing.buckets[data.updateRate]
+			local bucket = Scheduler.buckets[data.updateRate]
 			if not bucket or bucket[data.bucketIndex] ~= entity then
 				problem(`{entity} has rate {data.updateRate} but is not in its bucket`)
 			end
