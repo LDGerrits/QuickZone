@@ -12,7 +12,7 @@ local Links = require(script.Parent.Links)
 local Occupancy = require(script.Parent.Occupancy)
 local Registry = require(script.Parent.Registry)
 local Routing = require(script.Parent.Routing)
-local ZoneChanges = require(script.Parent.ZoneChanges)
+local ZoneChanges = require(script.Parent.Parent.Utils.ZoneChanges)
 local ZoneShapes = require(script.Parent.ZoneShapes)
 
 local queryPoint = LinearBVH.queryPoint

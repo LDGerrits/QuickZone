@@ -1,9 +1,11 @@
 --!native
 --!strict
 
+-- Every zone's geometry, the trees built over it, and the point tests.
+
 local Geometry = require(script.Parent.Parent.Utils.Geometry)
 local LinearBVH = require(script.Parent.Parent.Utils.LinearBVH)
-local ZoneChanges = require(script.Parent.ZoneChanges)
+local ZoneChanges = require(script.Parent.Parent.Utils.ZoneChanges)
 local Types = require(script.Parent.Parent.Types)
 
 local BLOCK_SHAPE_VALUE = Geometry.BLOCK_SHAPE_VALUE

@@ -11,7 +11,6 @@
 local Types = require(script.Types)
 local Entities = require(script.Core.Entities)
 local Groups = require(script.Core.Groups)
-local References = require(script.Core.References)
 local Registry = require(script.Core.Registry)
 local Scheduler = require(script.Core.Scheduler)
 local Visualizer = require(script.Core.Visualizer)
@@ -20,15 +19,15 @@ local Destroyed = require(script.Utils.Destroyed)
 local Log = require(script.Utils.Log)
 local Snapshot = require(script.Utils.Snapshot)
 
-local isPlayer = References.isPlayer
-local entityOf = References.entityOf
+local isPlayer = Entities.isPlayer
+local entityOf = Entities.entityOf
 local leavesAtPoint = ZoneShapes.leavesAtPoint
 local leafHitContains = ZoneShapes.leafHitContains
 local containsPoint = ZoneShapes.containsPoint
 
 local entityData = Entities.entityData
-local entityToReference = References.entityToReference
-local referenceToEntity = References.referenceToEntity
+local entityToReference = Entities.entityToReference
+local referenceToEntity = Entities.referenceToEntity
 local groups = Registry.groups
 local observers = Registry.observers
 local zoneIdToZoneObj = Registry.zoneIdToZoneObj
@@ -197,7 +196,7 @@ function QuickZone:setReference(entity: Entity, reference: any?): QuickZone
 		Log.warn("Cannot use a Player as an entity's reference. Ignoring request.", nil)
 		return self
 	end
-	References.link(entity, reference)
+	Entities.link(entity, reference)
 	return self
 end
 
@@ -299,7 +298,7 @@ end
 	@return any
 ]=]
 function QuickZone:getReferenceOfEntity(entity: any): any
-	return References.referenceOf(entity)
+	return Entities.referenceOf(entity)
 end
 
 --[=[ 
@@ -351,7 +350,7 @@ function QuickZone:getEntities(): { any }
 
 	for entity in entityData do
 		count += 1
-		result[count] = References.referenceOf(entity)
+		result[count] = Entities.referenceOf(entity)
 	end
 
 	return result
@@ -487,7 +486,7 @@ function QuickZone:iterEntities(): () -> any?
 	return function(): any?
 		local entity = nextEntity()
 		if entity ~= nil then
-			return References.referenceOf(entity)
+			return Entities.referenceOf(entity)
 		end
 		return nil
 	end

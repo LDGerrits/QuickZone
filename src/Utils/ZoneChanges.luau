@@ -1,7 +1,9 @@
 --!native
 --!strict
 
-local LinearBVH = require(script.Parent.Parent.Utils.LinearBVH)
+-- A short log of where zones changed, so an entity that has not moved skips its check until a zone changes near it.
+
+local LinearBVH = require(script.Parent.LinearBVH)
 local Types = require(script.Parent.Parent.Types)
 
 local anyLeafContains = LinearBVH.anyLeafContains

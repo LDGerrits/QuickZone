@@ -5,7 +5,6 @@ local QuickZoneFolder = ReplicatedStorage.QuickZone
 local Entities = require(QuickZoneFolder.Core.Entities)
 local Links = require(QuickZoneFolder.Core.Links)
 local Occupancy = require(QuickZoneFolder.Core.Occupancy)
-local References = require(QuickZoneFolder.Core.References)
 local Registry = require(QuickZoneFolder.Core.Registry)
 local Routing = require(QuickZoneFolder.Core.Routing)
 local ZoneShapes = require(QuickZoneFolder.Core.ZoneShapes)
@@ -294,9 +293,9 @@ function Invariants.check(): string?
 		end
 	end
 
-	for reference, entity in References.referenceToEntity do
-		if References.entityToReference[entity] ~= reference then
-			problem(`{reference} maps to {entity}, whose reference is {References.entityToReference[entity]}`)
+	for reference, entity in Entities.referenceToEntity do
+		if Entities.entityToReference[entity] ~= reference then
+			problem(`{reference} maps to {entity}, whose reference is {Entities.entityToReference[entity]}`)
 		end
 	end
 

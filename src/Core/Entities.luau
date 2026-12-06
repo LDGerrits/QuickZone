@@ -1,5 +1,7 @@
 --!strict
 
+-- The tracking record of each entity, the groups it is in, and what callbacks call it, such as the player for their root.
+
 local Config = require(script.Parent.Parent.Config)
 local Types = require(script.Parent.Parent.Types)
 local Log = require(script.Parent.Parent.Utils.Log)
@@ -143,9 +145,57 @@ function Entities.isGroupless(data: Types.EntityData): boolean
 	return not data.dropped and next(data.groups) == nil
 end
 
+Entities.entityToReference = (setmetatable({}, { __mode = 'k' }) :: any) :: { [Types.Entity]: any }
+Entities.referenceToEntity = (setmetatable({}, { __mode = 'v' }) :: any) :: { [any]: Types.Entity }
+
+Entities.everLinked = false
+
+local entityToReference = Entities.entityToReference
+local referenceToEntity = Entities.referenceToEntity
+
+function Entities.isPlayer(x: any): boolean
+	return typeof(x) == 'Instance' and (x :: Instance):IsA('Player')
+end
+
+function Entities.entityOf(x: any): Types.Entity
+	if entityData[x] then
+		return x
+	end
+	return referenceToEntity[x] or x
+end
+
+function Entities.referenceOf(entity: Types.Entity): any
+	return entityToReference[entity] or entity
+end
+
+function Entities.link(entity: Types.Entity, reference: any?)
+	local oldReference = entityToReference[entity]
+	if oldReference ~= nil and oldReference ~= reference and referenceToEntity[oldReference] == entity then
+		referenceToEntity[oldReference] = nil
+	end
+	entityToReference[entity] = reference
+	if reference ~= nil then
+		Entities.everLinked = true
+		referenceToEntity[reference] = entity
+	end
+end
+
+local function forget(entity: Types.Entity)
+	if not Entities.isPlayer(entityToReference[entity]) then
+		Entities.link(entity, nil)
+	end
+end
+
+function Entities.release(reference: any, entity: Types.Entity)
+	if referenceToEntity[reference] == entity then
+		referenceToEntity[reference] = nil
+	end
+end
+
 function Entities.drop(entity: Types.Entity, data: Types.EntityData)
 	data.dropped = true
 	entityData[entity] = nil
+	forget(entity)
 end
 
 return Entities

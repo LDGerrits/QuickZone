@@ -11,21 +11,6 @@ local MESH_TOLERANCE_SQ = 1e-2 * 1e-2 -- 0.01 studs to account for float error u
 local HUGE_VECTOR: Vector3 = (vector.one :: any) * math.huge
 local NEGATIVE_HUGE_VECTOR = -HUGE_VECTOR
 
-local MORTON_STEPS = { { 16, 0xFF0000FF }, { 8, 0xF00F00F }, { 4, 0x30C30C3 }, { 2, 0x9249249 } }
-
-local expandLUT = table.create(1024) :: { number }
-for i = 0, 1023 do
-	local value = i
-	for _, step in MORTON_STEPS do
-		value = bit32.band(bit32.bor(bit32.lshift(value, step[1]), value), step[2])
-	end
-	expandLUT[i + 1] = value
-end
-
-local function expandBits(value: number): number
-	return expandLUT[bit32.band(value, 0x3FF) + 1]
-end
-
 local Geometry = {}
 
 Geometry.BLOCK_SHAPE_VALUE = BLOCK_SHAPE_VALUE
@@ -69,25 +54,6 @@ function Geometry.getBounds(
 	end
 
 	return position - extent, position + extent
-end
-
-function Geometry.getMortonScale(sceneMin: Vector3, sceneMax: Vector3): (number, number, number)
-	local size = sceneMax - sceneMin
-	return 1023 / size.X, 1023 / size.Y, 1023 / size.Z
-end
-
-function Geometry.positionToMortonCode(
-	position: Vector3,
-	sceneMin: Vector3,
-	scaleX: number,
-	scaleY: number,
-	scaleZ: number
-): number
-	local x = math.floor(math.clamp((position.X - sceneMin.X) * scaleX, 0, 1023))
-	local y = math.floor(math.clamp((position.Y - sceneMin.Y) * scaleY, 0, 1023))
-	local z = math.floor(math.clamp((position.Z - sceneMin.Z) * scaleZ, 0, 1023))
-
-	return bit32.bor(expandBits(x), bit32.lshift(expandBits(y), 1), bit32.lshift(expandBits(z), 2))
 end
 
 local function toObjectSpace(point: Vector3, position: Vector3, right: Vector3, up: Vector3, back: Vector3): Vector3

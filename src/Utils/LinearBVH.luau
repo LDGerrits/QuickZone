@@ -1,14 +1,44 @@
 --!native
 --!strict
 
-local Geometry = require(script.Parent.Geometry)
 local Types = require(script.Parent.Parent.Types)
 
 local HUGE_VECTOR: Vector3 = (vector.one :: any) * math.huge
 local NEGATIVE_HUGE_VECTOR = -HUGE_VECTOR
 
-local getMortonScale = Geometry.getMortonScale
-local positionToMortonCode = Geometry.positionToMortonCode
+local MORTON_STEPS = { { 16, 0xFF0000FF }, { 8, 0xF00F00F }, { 4, 0x30C30C3 }, { 2, 0x9249249 } }
+
+local expandLUT = table.create(1024) :: { number }
+for i = 0, 1023 do
+	local value = i
+	for _, step in MORTON_STEPS do
+		value = bit32.band(bit32.bor(bit32.lshift(value, step[1]), value), step[2])
+	end
+	expandLUT[i + 1] = value
+end
+
+local function expandBits(value: number): number
+	return expandLUT[bit32.band(value, 0x3FF) + 1]
+end
+
+local function getMortonScale(sceneMin: Vector3, sceneMax: Vector3): (number, number, number)
+	local size = sceneMax - sceneMin
+	return 1023 / size.X, 1023 / size.Y, 1023 / size.Z
+end
+
+local function positionToMortonCode(
+	position: Vector3,
+	sceneMin: Vector3,
+	scaleX: number,
+	scaleY: number,
+	scaleZ: number
+): number
+	local x = math.floor(math.clamp((position.X - sceneMin.X) * scaleX, 0, 1023))
+	local y = math.floor(math.clamp((position.Y - sceneMin.Y) * scaleY, 0, 1023))
+	local z = math.floor(math.clamp((position.Z - sceneMin.Z) * scaleZ, 0, 1023))
+
+	return bit32.bor(expandBits(x), bit32.lshift(expandBits(y), 1), bit32.lshift(expandBits(z), 2))
+end
 
 local readf32 = buffer.readf32
 local readu32 = buffer.readu32

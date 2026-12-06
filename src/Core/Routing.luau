@@ -1,6 +1,8 @@
 --!native
 --!strict
 
+-- Decides for each entity which observers watch it, how often it is checked, and when it has to be checked again.
+
 local Config = require(script.Parent.Parent.Config)
 local Types = require(script.Parent.Parent.Types)
 local Entities = require(script.Parent.Entities)

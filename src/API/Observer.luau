@@ -15,7 +15,6 @@ local Callbacks = require(script.Parent.Parent.Core.Callbacks)
 local Entities = require(script.Parent.Parent.Core.Entities)
 local GroupPresence = require(script.Parent.Parent.Core.GroupPresence)
 local Links = require(script.Parent.Parent.Core.Links)
-local References = require(script.Parent.Parent.Core.References)
 local Registry = require(script.Parent.Parent.Core.Registry)
 local Routing = require(script.Parent.Parent.Core.Routing)
 local Wiring = require(script.Parent.Parent.Core.Wiring)
@@ -27,7 +26,7 @@ local Snapshot = require(script.Parent.Parent.Utils.Snapshot)
 local Zone = require(script.Parent.Zone)
 local Zones = require(script.Parent.Zones)
 
-local isPlayer = References.isPlayer
+local isPlayer = Entities.isPlayer
 local checkCallback = Log.checkCallback
 local leavesAtPoint = ZoneShapes.leavesAtPoint
 local leafHitContains = ZoneShapes.leafHitContains
@@ -924,7 +923,7 @@ local function iterTracked(
 				continue
 			end
 
-			local ref = References.referenceOf(entity)
+			local ref = Entities.referenceOf(entity)
 			if playersOnly and not isPlayer(ref) then
 				continue
 			end
@@ -982,7 +981,7 @@ end
 function Observer.getEntitiesInside(self: Types.InternalObserver): { any }
 	local results = {}
 	for entity in self.tracked do
-		table.insert(results, References.referenceOf(entity))
+		table.insert(results, Entities.referenceOf(entity))
 	end
 	return results
 end
@@ -997,7 +996,7 @@ end
 function Observer.getPlayersInside(self: Types.InternalObserver): { Player }
 	local results = {}
 	for entity in self.tracked do
-		local ref = References.entityToReference[entity]
+		local ref = Entities.entityToReference[entity]
 		if isPlayer(ref) then
 			table.insert(results, ref)
 		end
@@ -1036,7 +1035,7 @@ end
 	@return Zone?
 ]=]
 function Observer.getZoneOfEntity(self: Types.InternalObserver, entity: any): Types.Zone?
-	entity = References.entityOf(entity)
+	entity = Entities.entityOf(entity)
 
 	local data = Entities.entityData[entity]
 	if not data then
