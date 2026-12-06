@@ -42,6 +42,12 @@ function References.link(entity: Types.Entity, reference: any?)
 	end
 end
 
+function References.forget(entity: Types.Entity)
+	if not References.isPlayer(entityToReference[entity]) then
+		References.link(entity, nil)
+	end
+end
+
 function References.release(reference: any, entity: Types.Entity)
 	if referenceToEntity[reference] == entity then
 		referenceToEntity[reference] = nil

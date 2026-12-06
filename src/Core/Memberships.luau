@@ -200,6 +200,12 @@ function Memberships.exitUnsubscribed(entity: Types.Entity, data: Types.EntityDa
 	end
 end
 
+function Memberships.exitAll(entity: Types.Entity, data: Types.EntityData)
+	for observerId in Snapshot.keys(data.activeObserverMemberships) do
+		Memberships.exit(observerId :: number, entity, data)
+	end
+end
+
 function Memberships.setZoneDestroying(zoneId: number, destroying: boolean)
 	if destroying then
 		zonesBeingDestroyed[zoneId] = true

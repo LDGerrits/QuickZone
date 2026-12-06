@@ -40,15 +40,6 @@ local function unwatchAll(group: Types.InternalGroup)
 	table.clear(group.removalWatches)
 end
 
--- A player's current root keeps them as its reference while it is in no group; any other entity loses its own
-local function forgetReference(entity: Types.Entity)
-	local reference = References.entityToReference[entity]
-	local state = if isPlayer(reference) then tracked[reference] else nil
-	if not (state and (state.hrp :: any) == entity) then
-		References.link(entity, nil)
-	end
-end
-
 local function removeEntity(groupId: number, entity: Types.Entity)
 	if not Entities.isIn(entity, groupId) then
 		return
@@ -73,8 +64,15 @@ local function removeEntity(groupId: number, entity: Types.Entity)
 	if Entities.isGroupless(data) then
 		Routing.forget(entity, data)
 		Entities.drop(entity, data)
-		forgetReference(entity)
+		References.forget(entity)
 	end
+end
+
+-- A player's root in a group that holds the player is looked after by their tracker
+local function isTrackedRoot(groupId: number, entity: Types.Entity): boolean
+	local reference = References.entityToReference[entity]
+	local state = if isPlayer(reference) then tracked[reference] else nil
+	return state ~= nil and (state.hrp :: any) == entity and state.groupIds[groupId] ~= nil
 end
 
 local function watchRemoval(group: Types.InternalGroup, entity: Types.Entity)
@@ -82,7 +80,7 @@ local function watchRemoval(group: Types.InternalGroup, entity: Types.Entity)
 	if typeof(entity) == 'Instance' and not watches[entity] then
 		local groupId = group.id
 		watches[entity] = entity.AncestryChanged:Connect(function(_, parent)
-			if not parent then
+			if not parent and not isTrackedRoot(groupId, entity :: any) then
 				removeEntity(groupId, entity :: any)
 			end
 		end)
@@ -153,12 +151,23 @@ local function trackPlayer(player: Player, groupIds: { [number]: true }): Tracke
 			References.release(player, hrp)
 
 			for groupId in table.clone(state.groupIds) do
+				-- A callback may have brought the same root back, into these groups too
+				if state.hrp == hrp then
+					break
+				end
 				removeEntity(groupId, hrp)
 			end
 
-			-- Still in a group it was added to directly, it keeps the player so its exit there reports them
-			if state.hrp ~= hrp and not Entities.entityData[hrp] then
+			-- In a group it was added to directly, it leaves as the player and is then an ordinary part
+			local data = Entities.entityData[hrp]
+			if data and state.hrp ~= hrp then
+				Memberships.exitAll(hrp, data)
+			end
+			if state.hrp ~= hrp then
 				References.link(hrp, nil)
+				if Entities.entityData[hrp] then
+					Routing.recheck(hrp)
+				end
 			end
 		end
 	end
