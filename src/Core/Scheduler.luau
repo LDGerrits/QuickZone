@@ -7,7 +7,6 @@ local RunService = game:GetService('RunService')
 
 local Config = require(script.Parent.Parent.Config)
 local Types = require(script.Parent.Parent.Types)
-local Callbacks = require(script.Parent.Callbacks)
 local Entities = require(script.Parent.Entities)
 local LinearBVH = require(script.Parent.Parent.Utils.LinearBVH)
 local Log = require(script.Parent.Parent.Utils.Log)
@@ -840,7 +839,7 @@ function Scheduler.update(dt: number?)
 		tickThread = nil
 		warnedYield = false
 		recoverFromError()
-		Callbacks.restoreDepth(tickCallbackDepth)
+		Occupancy.restoreCallbackDepth(tickCallbackDepth)
 	end
 
 	if tickThread then
@@ -858,7 +857,7 @@ function Scheduler.update(dt: number?)
 	local step = if type(dt) == 'number' and dt >= 0 then dt else 0
 
 	tickThread = coroutine.running()
-	tickCallbackDepth = Callbacks.depth()
+	tickCallbackDepth = Occupancy.callbackDepth()
 	-- Cast, as xpcall's type gives the handler's result no place in its returns
 	local ok, trace = xpcall(runTick :: any, debug.traceback :: any, step)
 	tickThread = nil

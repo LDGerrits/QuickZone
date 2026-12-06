@@ -6,7 +6,6 @@ local Players = game:GetService('Players')
 
 local Types = require(script.Parent.Parent.Types)
 local Entities = require(script.Parent.Entities)
-local GroupPresence = require(script.Parent.GroupPresence)
 local Occupancy = require(script.Parent.Occupancy)
 local Registry = require(script.Parent.Registry)
 local Scheduler = require(script.Parent.Scheduler)
@@ -60,7 +59,7 @@ local function removeEntity(groupId: number, entity: Types.Entity)
 	Scheduler.recheck(entity)
 
 	Occupancy.exitUnsubscribed(entity, data)
-	GroupPresence.groupsChanged(entity)
+	Occupancy.groupsChanged(entity)
 
 	if Entities.isGroupless(data) then
 		Scheduler.forget(entity, data)
@@ -106,7 +105,7 @@ local function addEntity(groupId: number, entity: Types.Entity)
 		watchRemoval(group, entity)
 	end
 
-	GroupPresence.groupsChanged(entity)
+	Occupancy.groupsChanged(entity)
 end
 
 function Groups.setAutoClean(groupId: number, enabled: boolean)
@@ -403,7 +402,7 @@ end
 function Groups.destroy(group: Types.InternalGroup)
 	local groupId = group.id
 	Groups.clear(groupId)
-	GroupPresence.groupDestroyed(groupId)
+	Occupancy.groupDestroyed(groupId)
 
 	Entities.dropGroup(group)
 	unwatchAll(group)

@@ -11,9 +11,8 @@ local Players = game:GetService('Players')
 local RunService = game:GetService('RunService')
 
 local Config = require(script.Parent.Parent.Config)
-local Callbacks = require(script.Parent.Parent.Core.Callbacks)
 local Entities = require(script.Parent.Parent.Core.Entities)
-local GroupPresence = require(script.Parent.Parent.Core.GroupPresence)
+local Occupancy = require(script.Parent.Parent.Core.Occupancy)
 local Registry = require(script.Parent.Parent.Core.Registry)
 local Scheduler = require(script.Parent.Parent.Core.Scheduler)
 local Wiring = require(script.Parent.Parent.Core.Wiring)
@@ -499,11 +498,11 @@ local function groupEvent(
 ): () -> ()
 	checkCallback(callback)
 	local observerId = self.id
-	local fire: GroupPresence.OnPresence = function(_, group, zone, entity)
-		Callbacks.call(callback, callsSafely(observerId), group, zone, entity)
+	local fire: Occupancy.OnPresence = function(_, group, zone, entity)
+		Occupancy.call(callback, callsSafely(observerId), group, zone, entity)
 	end
-	local ignore: GroupPresence.OnPresence = function() end
-	return GroupPresence.track(self, if onArrive then fire else ignore, if onArrive then ignore else fire)
+	local ignore: Occupancy.OnPresence = function() end
+	return Occupancy.trackGroupPresence(self, if onArrive then fire else ignore, if onArrive then ignore else fire)
 end
 
 local function cleanupStore()
@@ -619,7 +618,7 @@ end
 ]=]
 function Observer.onEnter(self: Types.InternalObserver, callback: (any, Types.Zone, Types.Entity) -> ()): () -> ()
 	checkCallback(callback)
-	return Callbacks.connect(self.enteredCallbacks, callback)
+	return Occupancy.connect(self.enteredCallbacks, callback)
 end
 
 --[=[ 
@@ -633,7 +632,7 @@ end
 ]=]
 function Observer.onExit(self: Types.InternalObserver, callback: (any, Types.Zone, Types.Entity) -> ()): () -> ()
 	checkCallback(callback)
-	return Callbacks.connect(self.exitedCallbacks, callback)
+	return Occupancy.connect(self.exitedCallbacks, callback)
 end
 
 --[=[
@@ -799,15 +798,15 @@ function Observer.observeGroup(
 	local observerId = self.id
 	local store = cleanupStore()
 
-	local disconnectTracker = GroupPresence.track(self, function(groupId, group, zone, entity)
+	local disconnectTracker = Occupancy.trackGroupPresence(self, function(groupId, group, zone, entity)
 		local generation = store.enter(groupId)
-		Callbacks.call(function()
+		Occupancy.call(function()
 			store.keepOrRun(groupId, generation, callback(group, zone, entity))
 		end, callsSafely(observerId))
 	end, function(groupId)
 		local cleanup = store.exit(groupId)
 		if cleanup then
-			Callbacks.call(cleanup, callsSafely(observerId))
+			Occupancy.call(cleanup, callsSafely(observerId))
 		end
 	end)
 
@@ -869,7 +868,7 @@ end
 ]=]
 function Observer.onTransition(self: Types.InternalObserver, callback: (any, Types.Zone, Types.Entity) -> ()): () -> ()
 	checkCallback(callback)
-	return Callbacks.connect(self.transitionedCallbacks, callback)
+	return Occupancy.connect(self.transitionedCallbacks, callback)
 end
 
 --[=[ 

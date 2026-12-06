@@ -5,7 +5,6 @@
 
 local Types = require(script.Parent.Parent.Types)
 local Entities = require(script.Parent.Entities)
-local GroupPresence = require(script.Parent.GroupPresence)
 local Occupancy = require(script.Parent.Occupancy)
 local Registry = require(script.Parent.Registry)
 local Scheduler = require(script.Parent.Scheduler)
@@ -174,7 +173,7 @@ function Wiring.subscribe(observerId: number, groupId: number)
 		Scheduler.recheck(entity)
 	end
 
-	GroupPresence.subscriptionChanged(observerId, groupId)
+	Occupancy.subscriptionChanged(observerId, groupId)
 end
 
 function Wiring.unsubscribe(observerId: number, groupId: number)
@@ -183,7 +182,7 @@ function Wiring.unsubscribe(observerId: number, groupId: number)
 		group.subscribers[observerId] = nil
 	end
 	disconnectFromGroup(observerId, groupId)
-	GroupPresence.subscriptionChanged(observerId, groupId)
+	Occupancy.subscriptionChanged(observerId, groupId)
 end
 
 function Wiring.addObserver(observer: Types.InternalObserver)

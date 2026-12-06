@@ -12,9 +12,7 @@ local setOf = Util.setOf
 local QuickZone = require(ReplicatedStorage.QuickZone)
 local Types = require(ReplicatedStorage.QuickZone.Types)
 local Destroyed = require(ReplicatedStorage.QuickZone.Utils.Destroyed)
-local Callbacks = require(ReplicatedStorage.QuickZone.Core.Callbacks)
 local Entities = require(ReplicatedStorage.QuickZone.Core.Entities)
-local GroupPresence = require(ReplicatedStorage.QuickZone.Core.GroupPresence)
 local Groups = require(ReplicatedStorage.QuickZone.Core.Groups)
 local Occupancy = require(ReplicatedStorage.QuickZone.Core.Occupancy)
 local Registry = require(ReplicatedStorage.QuickZone.Core.Registry)
@@ -1792,9 +1790,7 @@ end
 local function snapshotState(): { [string]: { [any]: true } }
 	local snapshot: { [string]: { [any]: true } } = {}
 	local modules: { [string]: any } = {
-		Callbacks = Callbacks,
 		Entities = Entities,
-		GroupPresence = GroupPresence,
 		Groups = Groups,
 		Occupancy = Occupancy,
 		Registry = Registry,
