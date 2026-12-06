@@ -2958,6 +2958,27 @@ return function(Tiniest: Tiniest)
 			end)
 		end)
 
+		Test('Each unknown option warns once, however many objects are made with it.', function()
+			withCleanup(function(track)
+				local warnings = Util.captureWarnings(function()
+					for _ = 1, 5 do
+						track(Group.new({ unknownOnlyHere = true } :: any))
+					end
+				end)
+				Expect(#warnings).is(1)
+			end)
+		end)
+
+		Test('A false config counts as no config.', function()
+			withCleanup(function(track)
+				local warnings = Util.captureWarnings(function()
+					track(Group.new(false :: any))
+					track(Observer.new(false :: any))
+				end)
+				Expect(#warnings).is(0)
+			end)
+		end)
+
 		Test('Correct options never warn.', function()
 			withCleanup(function(track)
 				local zone = track(Zone.new(cube(Vector3.new(-48000, 0, 40000))))

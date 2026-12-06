@@ -1,8 +1,12 @@
 --!strict
 
+-- Warns once about each config key a constructor does not know, naming the likely one or listing the valid ones.
+
 local Log = require(script.Parent.Log)
 
 local Options = {}
+
+local warned = {} :: { [string]: true }
 
 local function suggest(key: string, valid: { string }): string?
 	local lower = string.lower(key)
@@ -24,6 +28,11 @@ function Options.warnUnknown(functionName: string, config: any, valid: { string 
 		if table.find(valid, key) then
 			continue
 		end
+		local id = `{functionName}:{key}`
+		if warned[id] then
+			continue
+		end
+		warned[id] = true
 		local trace = debug.traceback('', 3)
 		if type(key) ~= 'string' then
 			Log.warn(

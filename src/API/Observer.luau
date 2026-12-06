@@ -126,7 +126,7 @@ end
 local function checkList(option: string, list: any, expected: string)
 	if list ~= nil and not isPlainTable(list) then
 		Log.fatal(
-			'Observer.new expects `%s` to be an array of %s, got %s. Wrap a single one in braces: %s = { ... }.',
+			'Observer.new expects `%s` to be an array of %s, got %s. Write it as %s = { ... }.',
 			nil,
 			option,
 			expected,
@@ -193,7 +193,8 @@ function Observer.new(config: {
 	enabled: boolean?,
 	safety: boolean?,
 }?): Types.Observer
-	if config ~= nil then
+	config = config or nil
+	if config then
 		local kind = describe(config)
 		if kind ~= 'a table' then
 			Log.fatal(

@@ -70,7 +70,7 @@ function Group.new(config: {
 	entities: { any }?,
 	autoClean: boolean?,
 }?): Types.Group<any>
-	if config ~= nil and type(config) ~= 'table' then
+	if config and type(config) ~= 'table' then
 		Log.fatal('Group.new expects a config table like { entities = { ... } }, got %s.', nil, Log.describe(config))
 	end
 	Options.warnUnknown('Group.new', config, OPTIONS)
