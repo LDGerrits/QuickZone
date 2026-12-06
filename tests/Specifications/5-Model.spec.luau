@@ -19,7 +19,7 @@ local Links = require(ReplicatedStorage.QuickZone.Core.Links)
 local Groups = require(ReplicatedStorage.QuickZone.Core.Groups)
 local Occupancy = require(ReplicatedStorage.QuickZone.Core.Occupancy)
 local Registry = require(ReplicatedStorage.QuickZone.Core.Registry)
-local Routing = require(ReplicatedStorage.QuickZone.Core.Routing)
+local Scheduler = require(ReplicatedStorage.QuickZone.Core.Scheduler)
 local ZoneShapes = require(ReplicatedStorage.QuickZone.Core.ZoneShapes)
 local Zone = QuickZone.Zone
 local Group = QuickZone.Group
@@ -1800,7 +1800,7 @@ local function snapshotState(): { [string]: { [any]: true } }
 		Groups = Groups,
 		Occupancy = Occupancy,
 		Registry = Registry,
-		Routing = Routing,
+		Scheduler = Scheduler,
 		ZoneShapes = ZoneShapes,
 	}
 	for moduleName, module in modules do

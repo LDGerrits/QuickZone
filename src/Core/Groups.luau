@@ -9,7 +9,7 @@ local Entities = require(script.Parent.Entities)
 local GroupPresence = require(script.Parent.GroupPresence)
 local Occupancy = require(script.Parent.Occupancy)
 local Registry = require(script.Parent.Registry)
-local Routing = require(script.Parent.Routing)
+local Scheduler = require(script.Parent.Scheduler)
 local Destroyed = require(script.Parent.Parent.Utils.Destroyed)
 local Log = require(script.Parent.Parent.Utils.Log)
 
@@ -57,13 +57,13 @@ local function removeEntity(groupId: number, entity: Types.Entity)
 	local data = Entities.entityData[entity] :: Types.EntityData
 	Entities.leave(entity, groupId)
 
-	Routing.recheck(entity)
+	Scheduler.recheck(entity)
 
 	Occupancy.exitUnsubscribed(entity, data)
 	GroupPresence.groupsChanged(entity)
 
 	if Entities.isGroupless(data) then
-		Routing.forget(entity, data)
+		Scheduler.forget(entity, data)
 		Entities.drop(entity, data)
 	end
 end
@@ -99,7 +99,7 @@ local function addEntity(groupId: number, entity: Types.Entity)
 		return
 	end
 
-	Routing.recheck(entity)
+	Scheduler.recheck(entity)
 
 	local group = groups[groupId]
 	if group.autoClean then
@@ -163,7 +163,7 @@ local function trackPlayer(player: Player, groupIds: { [number]: true }): Tracke
 			if state.hrp ~= hrp then
 				Entities.link(hrp, nil)
 				if Entities.entityData[hrp] then
-					Routing.recheck(hrp)
+					Scheduler.recheck(hrp)
 				end
 			end
 		end
@@ -203,7 +203,7 @@ local function trackPlayer(player: Player, groupIds: { [number]: true }): Tracke
 
 			Entities.link(hrp, player)
 			if Entities.entityData[hrp] then
-				Routing.recheck(hrp)
+				Scheduler.recheck(hrp)
 			end
 
 			hrpConn = hrp.AncestryChanged:Connect(function()

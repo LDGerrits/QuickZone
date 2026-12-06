@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 forbidden=(
-	'Routing\.(reroute|recheck|forceCheck|leaveBucket|changeZoneCount|forget|settle)\('
+	'Scheduler\.(recheck|forget|changeZoneCount|leaveBucket)\('
 	'Links\.(attach|detach|detachAll|subscribe|unsubscribe|unsubscribeAll)\('
 	'Entities\.(join|leave|drop|dropGroup|link|release)\('
 	'Occupancy\.(move|exit|exitObserver|exitUnsubscribed|exitAll|leaveZone|setZoneDestroying)\('
@@ -35,7 +35,7 @@ check "API modules must leave these operations to Core/Groups, Core/Wiring and C
 
 check "Ask Occupancy.bringsIn, isSubscribed or Links.subscribes instead of reading a group's subscribers" \
 	'subscribers\[' -r src --include='*.luau' \
-	--exclude=Links.luau --exclude=Occupancy.luau --exclude=Routing.luau
+	--exclude=Links.luau --exclude=Occupancy.luau --exclude=Scheduler.luau
 
 check "Zones are added and removed through Wiring" \
 	'ZoneShapes\.(allocateSlot|add|remove)\(' -r src --include='*.luau' --exclude=Wiring.luau --exclude=ZoneShapes.luau
@@ -43,12 +43,11 @@ check "Zones are added and removed through Wiring" \
 writers=(
 	'\.activeObserverMemberships Occupancy'
 	'\.(strategy|dropped|members|memberIndices) Entities'
-	'\.(linkedObservers|soleObserver|bucketIndex|needsStatic|needsDynamic|staticZoneCount|dynamicZoneCount) Routing'
-	'\.(precisionSq|updateRate) Routing,Observer'
-	'\.logicVersion Scheduler,Routing'
-	'\.(lastPosition|clearCenter) Scheduler'
-	'\.clearRadius Scheduler,Routing'
-	'\.(staticVersion|dynamicVersion) Scheduler,ZoneShapes'
+	'\.(linkedObservers|soleObserver|bucketIndex|needsStatic|needsDynamic|staticZoneCount|dynamicZoneCount) Scheduler'
+	'\.(precisionSq|updateRate) Scheduler,Observer'
+	'\.logicVersion Scheduler'
+	'\.(lastPosition|clearCenter|clearRadius) Scheduler'
+		'\.(staticVersion|dynamicVersion) Scheduler,ZoneShapes'
 	'\.subscribers Links'
 	'\.(autoClean|removalWatches) Groups'
 	'\.priority Observer'

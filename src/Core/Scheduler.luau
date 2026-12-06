@@ -1,17 +1,19 @@
 --!native
 --!strict
 
+-- Decides which observers watch each entity and how often it is checked, and runs the update tick that checks them.
+
 local RunService = game:GetService('RunService')
 
 local Config = require(script.Parent.Parent.Config)
 local Types = require(script.Parent.Parent.Types)
 local Callbacks = require(script.Parent.Callbacks)
+local Entities = require(script.Parent.Entities)
 local LinearBVH = require(script.Parent.Parent.Utils.LinearBVH)
 local Log = require(script.Parent.Parent.Utils.Log)
 local Links = require(script.Parent.Links)
 local Occupancy = require(script.Parent.Occupancy)
 local Registry = require(script.Parent.Registry)
-local Routing = require(script.Parent.Routing)
 local ZoneChanges = require(script.Parent.Parent.Utils.ZoneChanges)
 local ZoneShapes = require(script.Parent.ZoneShapes)
 
@@ -36,8 +38,14 @@ local autoSyncZones = Registry.autoSyncZones
 
 local observers = Registry.observers
 
-local dirtyProfiles = Routing.dirtyProfiles
-local forceCheck = Routing.forceCheck
+local entityData = Entities.entityData
+local groups = Registry.groups
+local UNCHECKED_VERSION = Config.UNCHECKED_VERSION
+
+local dirtyProfiles = {} :: { [Types.Entity]: boolean }
+local dirtyTopology = {} :: { [Types.Entity]: boolean }
+local profilesDirty = false
+local currentLogicVersion = 0
 
 local staticTree = ZoneShapes.staticTree
 local recentTree = ZoneShapes.recentTree
@@ -62,12 +70,12 @@ local autoSyncRate = Config.Scheduler.autoSyncRate
 local autoSyncTimer = 0
 local autoUpdateConnection: RBXScriptConnection?
 
-local bucketList = Routing.bucketList
-local buckets = Routing.buckets
-local bucketData = Routing.bucketData
-local bucketRestStamps = Routing.bucketRestStamps
-local bucketRestCenters = Routing.bucketRestCenters
-local bucketRestRadii = Routing.bucketRestRadii
+local bucketList = {} :: { number }
+local buckets = {} :: { [number]: { Types.Entity } }
+local bucketData = {} :: { [number]: { Types.EntityData } }
+local bucketRestStamps = {} :: { [number]: { number } }
+local bucketRestCenters = {} :: { [number]: { Vector3 } }
+local bucketRestRadii = {} :: { [number]: { number } }
 local restCount = 0
 local staticStamp, fullStamp = -1, -1
 local stampedLogic, stampedStatic, stampedDynamic = -2, -2, -2
@@ -88,6 +96,257 @@ local STRAT_TRANSFORM = Config.Strategy.TRANSFORM
 local STRAT_PIVOT = Config.Strategy.PIVOT
 
 local Scheduler = {}
+
+Scheduler.dirtyProfiles = dirtyProfiles
+Scheduler.dirtyTopology = dirtyTopology
+Scheduler.bucketList = bucketList
+Scheduler.buckets = buckets
+
+local function reroute(entity: Types.Entity)
+	dirtyProfiles[entity] = true
+	profilesDirty = true
+	dirtyTopology[entity] = true
+end
+
+local function forceCheck(data: Types.EntityData)
+	data.logicVersion = UNCHECKED_VERSION
+	data.clearRadius = 0
+end
+
+function Scheduler.recheck(entity: Types.Entity)
+	reroute(entity)
+	local data = entityData[entity]
+	if data then
+		forceCheck(data)
+	end
+end
+
+function Scheduler.leaveBucket(entity: Types.Entity, data: Types.EntityData)
+	local bucket = buckets[data.updateRate]
+	local idx = data.bucketIndex
+	if not bucket or bucket[idx] ~= entity then
+		return
+	end
+
+	local rate = data.updateRate
+	local dataList = bucketData[rate]
+	local stamps = bucketRestStamps[rate]
+	local last = #bucket
+	local lastEntity = bucket[last]
+	local lastData = dataList[last]
+	bucket[idx] = lastEntity
+	dataList[idx] = lastData
+	stamps[idx] = 0
+	lastData.bucketIndex = idx
+	bucket[last] = nil
+	dataList[last] = nil
+	stamps[last] = nil
+	bucketRestCenters[rate][last] = nil
+	bucketRestRadii[rate][last] = nil
+	data.bucketIndex = 0
+end
+
+local function openBucket(rate: number)
+	buckets[rate] = {}
+	bucketData[rate] = {}
+	bucketRestStamps[rate] = {}
+	bucketRestCenters[rate] = {}
+	bucketRestRadii[rate] = {}
+	table.insert(bucketList, rate)
+	table.sort(bucketList, function(a: number, b: number)
+		return a > b
+	end)
+end
+
+local function closeBucket(rate: number)
+	bucketLastProcessedIndex[rate] = nil
+	bucketCredit[rate] = nil
+	buckets[rate] = nil
+	bucketData[rate] = nil
+	bucketRestStamps[rate] = nil
+	bucketRestCenters[rate] = nil
+	bucketRestRadii[rate] = nil
+end
+
+local function disarmRest(data: Types.EntityData)
+	local stamps = bucketRestStamps[data.updateRate]
+	if stamps and data.bucketIndex > 0 then
+		stamps[data.bucketIndex] = 0
+	end
+end
+
+local function processProfileChange(entity: Types.Entity, data: Types.EntityData)
+	disarmRest(data)
+
+	local linkedObservers = data.linkedObservers
+	if linkedObservers then
+		table.clear(linkedObservers)
+	else
+		linkedObservers = {}
+	end
+
+	local minPrecSq = math.huge
+	local maxRate = 0
+	local linkCount = 0
+	local soleObserver = nil
+
+	for groupId, _ in data.groups do
+		local group = groups[groupId]
+		if not group then
+			continue
+		end
+
+		for observerId, _ in group.subscribers do
+			if not (linkedObservers :: { [number]: true })[observerId] then
+				linkCount += 1
+				soleObserver = observerId
+			end
+			(linkedObservers :: { [number]: true })[observerId] = true
+
+			local observer = observers[observerId]
+			local prec = observer.precisionSq
+			local rate = observer.updateRate
+
+			if prec < minPrecSq then
+				minPrecSq = prec
+			end
+			if rate > maxRate then
+				maxRate = rate
+			end
+		end
+	end
+
+	if data.updateRate ~= maxRate then
+		Scheduler.leaveBucket(entity, data)
+
+		if maxRate > 0 then
+			if not buckets[maxRate] then
+				openBucket(maxRate)
+			end
+
+			local newBucket = buckets[maxRate]
+			local newIdx = #newBucket + 1
+			newBucket[newIdx] = entity
+			bucketData[maxRate][newIdx] = data
+			bucketRestStamps[maxRate][newIdx] = 0
+			data.bucketIndex = newIdx
+		end
+
+		data.updateRate = maxRate
+	end
+
+	if maxRate > 0 then
+		data.precisionSq = minPrecSq
+		data.linkedObservers = linkedObservers
+		data.soleObserver = if linkCount == 1 then soleObserver else nil
+	else
+		data.linkedObservers = nil
+		data.soleObserver = nil
+	end
+end
+
+local function processTopologyChange(data: Types.EntityData)
+	disarmRest(data)
+	local needsStatic = false
+	local needsDynamic = false
+	local linkedObservers = data.linkedObservers
+
+	if linkedObservers then
+		for observerId, _ in linkedObservers do
+			local observer = observers[observerId]
+			if not observer then
+				continue
+			end
+			if observer.staticZoneCount > 0 then
+				needsStatic = true
+			end
+			if observer.dynamicZoneCount > 0 then
+				needsDynamic = true
+			end
+			if needsStatic and needsDynamic then
+				break
+			end
+		end
+	end
+
+	data.needsStatic = needsStatic
+	data.needsDynamic = needsDynamic
+end
+
+local function markMembersOf(observerId: number, alsoProfiles: boolean)
+	for _, group in groups do
+		if group.subscribers[observerId] then
+			for _, entity in group.members do
+				dirtyTopology[entity] = true
+				if alsoProfiles then
+					dirtyProfiles[entity] = true
+					profilesDirty = true
+				end
+			end
+		end
+	end
+end
+
+function Scheduler.rerouteObserver(observerId: number)
+	markMembersOf(observerId, true)
+end
+
+function Scheduler.recheckAll()
+	currentLogicVersion += 1
+end
+
+function Scheduler.changeZoneCount(observerId: number, isDynamic: boolean, delta: number)
+	local observer = observers[observerId]
+	local current = if isDynamic then observer.dynamicZoneCount else observer.staticZoneCount
+	local newCount = current + delta
+	if isDynamic then
+		observer.dynamicZoneCount = newCount
+	else
+		observer.staticZoneCount = newCount
+	end
+
+	if current == 0 or newCount == 0 then
+		if newCount == 0 then
+			Scheduler.recheckAll()
+		end
+		markMembersOf(observerId, false)
+	end
+end
+
+function Scheduler.forget(entity: Types.Entity, data: Types.EntityData)
+	Scheduler.leaveBucket(entity, data)
+	data.linkedObservers = nil
+	data.soleObserver = nil
+	dirtyProfiles[entity] = nil
+	dirtyTopology[entity] = nil
+end
+
+local function settle()
+	for entity, _ in dirtyProfiles do
+		dirtyProfiles[entity] = nil
+		local data = entityData[entity]
+		if data then
+			processProfileChange(entity, data)
+		end
+	end
+	profilesDirty = false
+
+	for entity, _ in dirtyTopology do
+		dirtyTopology[entity] = nil
+		local data = entityData[entity]
+		if data then
+			processTopologyChange(data)
+		end
+	end
+
+	for i = #bucketList, 1, -1 do
+		local rate = bucketList[i]
+		if #buckets[rate] == 0 then
+			closeBucket(rate)
+			table.remove(bucketList, i)
+		end
+	end
+end
 
 local function processObserverHit(observerId: number, zoneId: number)
 	if not ctx_linkedObservers[observerId] then
@@ -180,15 +439,10 @@ local function changedNearby(
 	return touches(changes, since, current, position, lastPosition)
 end
 
-local function dropBucketProgress(rate: number)
-	bucketLastProcessedIndex[rate] = nil
-	bucketCredit[rate] = nil
-end
-
 local function runTick(dt: number)
 	local start = os.clock()
 
-	Routing.settle(dropBucketProgress)
+	settle()
 
 	if autoSyncRate > 0 then
 		local syncInterval = 1 / autoSyncRate
@@ -223,7 +477,7 @@ local function runTick(dt: number)
 
 	local dynamicVersion = ZoneShapes.dynamicVersion
 	local staticVersion = ZoneShapes.staticVersion
-	local logicVersion = Routing.logicVersion
+	local logicVersion = currentLogicVersion
 	local staticArm, fullArm = staticStamp, fullStamp
 	local staticChanged = logicVersion ~= stampedLogic or staticVersion ~= stampedStatic
 	if staticChanged or dynamicVersion ~= stampedDynamic then
@@ -386,7 +640,7 @@ local function runTick(dt: number)
 					end
 				end
 
-				if shouldCheck and Routing.profilesDirty and dirtyProfiles[entity] then
+				if shouldCheck and profilesDirty and dirtyProfiles[entity] then
 					forceCheck(data)
 					shouldCheck = false
 				elseif not shouldCheck then
@@ -507,11 +761,7 @@ local function runTick(dt: number)
 							if
 								not observer.enabled
 								or not isAttachedTo(zone.slot, observerId)
-								or (
-									Routing.profilesDirty
-									and dirtyProfiles[entity]
-									and not isSubscribed(entity, observerId)
-								)
+								or (profilesDirty and dirtyProfiles[entity] and not isSubscribed(entity, observerId))
 							then
 								forceCheck(data)
 								continue
@@ -520,7 +770,7 @@ local function runTick(dt: number)
 							moveMembership(observerId, entity, data, zoneIdx)
 						end
 					end
-					if Routing.profilesDirty and dirtyProfiles[entity] then
+					if profilesDirty and dirtyProfiles[entity] then
 						forceCheck(data)
 					elseif
 						moved.X < CLEAR_AFTER_MOVE

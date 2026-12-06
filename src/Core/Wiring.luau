@@ -8,7 +8,7 @@ local GroupPresence = require(script.Parent.GroupPresence)
 local Links = require(script.Parent.Links)
 local Occupancy = require(script.Parent.Occupancy)
 local Registry = require(script.Parent.Registry)
-local Routing = require(script.Parent.Routing)
+local Scheduler = require(script.Parent.Scheduler)
 local ZoneShapes = require(script.Parent.ZoneShapes)
 local Destroyed = require(script.Parent.Parent.Utils.Destroyed)
 
@@ -23,7 +23,7 @@ local function disconnectFromGroup(observerId: number, groupId: number)
 			continue
 		end
 
-		Routing.recheck(entity)
+		Scheduler.recheck(entity)
 
 		local observer = observers[observerId]
 		if observer and observer.enabled and Occupancy.isSubscribed(entity, observerId) then
@@ -36,14 +36,14 @@ end
 
 function Wiring.attach(slot: number, observerId: number)
 	if Links.attach(slot, observerId) then
-		Routing.changeZoneCount(observerId, ZoneShapes.isDynamic(slot), 1)
+		Scheduler.changeZoneCount(observerId, ZoneShapes.isDynamic(slot), 1)
 		ZoneShapes.touch(slot)
 	end
 end
 
 function Wiring.detach(slot: number, observerId: number)
 	if Links.detach(slot, observerId) then
-		Routing.changeZoneCount(observerId, ZoneShapes.isDynamic(slot), -1)
+		Scheduler.changeZoneCount(observerId, ZoneShapes.isDynamic(slot), -1)
 		ZoneShapes.touch(slot)
 	end
 end
@@ -58,8 +58,8 @@ function Wiring.setZoneDynamic(slot: number, isDynamic: boolean)
 	local attached = Links.slotObservers[slot]
 	if attached then
 		for _, observerId in attached do
-			Routing.changeZoneCount(observerId, not isDynamic, -1)
-			Routing.changeZoneCount(observerId, isDynamic, 1)
+			Scheduler.changeZoneCount(observerId, not isDynamic, -1)
+			Scheduler.changeZoneCount(observerId, isDynamic, 1)
 		end
 	end
 end
@@ -84,7 +84,7 @@ function Wiring.removeZone(zone: Types.InternalZone)
 
 	local isDynamic = ZoneShapes.isDynamic(slot)
 	for _, observerId in (Links.detachAll(slot) or {}) :: { number } do
-		Routing.changeZoneCount(observerId, isDynamic, -1)
+		Scheduler.changeZoneCount(observerId, isDynamic, -1)
 	end
 	Occupancy.leaveZone(id)
 
@@ -108,7 +108,7 @@ function Wiring.subscribe(observerId: number, groupId: number)
 	Links.subscribe(observerId, groupId)
 
 	for _, entity in Registry.groups[groupId].members do
-		Routing.recheck(entity)
+		Scheduler.recheck(entity)
 	end
 
 	GroupPresence.subscriptionChanged(observerId, groupId)
@@ -129,7 +129,7 @@ function Wiring.removeObserver(observer: Types.InternalObserver)
 	Wiring.setEnabled(observerId, false)
 	Occupancy.exitObserver(observer)
 
-	Routing.rerouteObserver(observerId)
+	Scheduler.rerouteObserver(observerId)
 	Links.unsubscribeAll(observerId)
 
 	for slot in Links.slotObservers do
@@ -153,7 +153,7 @@ function Wiring.setEnabled(observerId: number, enabled: boolean)
 	end
 
 	observer.enabled = enabled
-	Routing.recheckAll()
+	Scheduler.recheckAll()
 
 	if not enabled then
 		for groupId in table.clone(Registry.groups) do
@@ -163,7 +163,7 @@ function Wiring.setEnabled(observerId: number, enabled: boolean)
 		end
 	end
 
-	Routing.rerouteObserver(observerId)
+	Scheduler.rerouteObserver(observerId)
 end
 
 return Wiring

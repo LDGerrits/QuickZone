@@ -6,7 +6,7 @@ local Entities = require(QuickZoneFolder.Core.Entities)
 local Links = require(QuickZoneFolder.Core.Links)
 local Occupancy = require(QuickZoneFolder.Core.Occupancy)
 local Registry = require(QuickZoneFolder.Core.Registry)
-local Routing = require(QuickZoneFolder.Core.Routing)
+local Scheduler = require(QuickZoneFolder.Core.Scheduler)
 local ZoneShapes = require(QuickZoneFolder.Core.ZoneShapes)
 
 local MAX_PROBLEMS = 5
@@ -190,7 +190,7 @@ function Invariants.check(): string?
 		end
 	end
 
-	for _, dirty in { Routing.dirtyProfiles, Routing.dirtyTopology } do
+	for _, dirty in { Scheduler.dirtyProfiles, Scheduler.dirtyTopology } do
 		for entity in dirty do
 			if not entityData[entity] then
 				problem(`{entity} is marked dirty without data`)
@@ -198,7 +198,7 @@ function Invariants.check(): string?
 		end
 	end
 	for entity, data in entityData do
-		if Routing.dirtyProfiles[entity] then
+		if Scheduler.dirtyProfiles[entity] then
 			continue
 		end
 		local expected = {}
@@ -219,7 +219,7 @@ function Invariants.check(): string?
 		if data.updateRate ~= maxRate or (maxRate > 0 and data.precisionSq ~= minPrecisionSq) then
 			problem(`{entity} has rate {data.updateRate} and precision {data.precisionSq}, expected {maxRate}`)
 		end
-		if Routing.dirtyTopology[entity] then
+		if Scheduler.dirtyTopology[entity] then
 			continue
 		end
 		local needsStatic, needsDynamic = false, false
@@ -234,14 +234,14 @@ function Invariants.check(): string?
 	end
 
 	local seenRates = {}
-	for i, rate in Routing.bucketList do
-		if seenRates[rate] or not Routing.buckets[rate] or (i > 1 and Routing.bucketList[i - 1] <= rate) then
-			problem(`bucket list {table.concat(Routing.bucketList, ',')} is not sorted, unique and backed`)
+	for i, rate in Scheduler.bucketList do
+		if seenRates[rate] or not Scheduler.buckets[rate] or (i > 1 and Scheduler.bucketList[i - 1] <= rate) then
+			problem(`bucket list {table.concat(Scheduler.bucketList, ',')} is not sorted, unique and backed`)
 			break
 		end
 		seenRates[rate] = true
 	end
-	for rate, bucket in Routing.buckets do
+	for rate, bucket in Scheduler.buckets do
 		if not seenRates[rate] then
 			problem(`bucket {rate} is missing from the bucket list`)
 		end
@@ -254,7 +254,7 @@ function Invariants.check(): string?
 	end
 	for entity, data in entityData do
 		if data.updateRate > 0 then
-			local bucket = Routing.buckets[data.updateRate]
+			local bucket = Scheduler.buckets[data.updateRate]
 			if not bucket or bucket[data.bucketIndex] ~= entity then
 				problem(`{entity} has rate {data.updateRate} but is not in its bucket`)
 			end

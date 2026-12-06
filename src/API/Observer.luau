@@ -16,7 +16,7 @@ local Entities = require(script.Parent.Parent.Core.Entities)
 local GroupPresence = require(script.Parent.Parent.Core.GroupPresence)
 local Links = require(script.Parent.Parent.Core.Links)
 local Registry = require(script.Parent.Parent.Core.Registry)
-local Routing = require(script.Parent.Parent.Core.Routing)
+local Scheduler = require(script.Parent.Parent.Core.Scheduler)
 local Wiring = require(script.Parent.Parent.Core.Wiring)
 local ZoneShapes = require(script.Parent.Parent.Core.ZoneShapes)
 local Types = require(script.Parent.Parent.Types)
@@ -352,7 +352,7 @@ function Observer.setPriority(self: Types.InternalObserver, p: number): Types.Ob
 	checkHeldSetter(self, 'setPriority')
 	if self.priority ~= priority then
 		self.priority = priority
-		Routing.recheckAll()
+		Scheduler.recheckAll()
 	end
 	return self
 end
@@ -372,7 +372,7 @@ function Observer.setUpdateRate(self: Types.InternalObserver, hz: number): Types
 	checkHeldSetter(self, 'setUpdateRate')
 	if self.updateRate ~= updateRate then
 		self.updateRate = updateRate
-		Routing.rerouteObserver(self.id)
+		Scheduler.rerouteObserver(self.id)
 	end
 	return self
 end
@@ -391,7 +391,7 @@ function Observer.setPrecision(self: Types.InternalObserver, n: number): Types.O
 	checkHeldSetter(self, 'setPrecision')
 	if self.precisionSq ~= precisionSq then
 		self.precisionSq = precisionSq
-		Routing.rerouteObserver(self.id)
+		Scheduler.rerouteObserver(self.id)
 	end
 	return self
 end

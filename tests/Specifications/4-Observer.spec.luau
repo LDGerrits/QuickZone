@@ -14,7 +14,7 @@ local Destroyed = require(ReplicatedStorage.QuickZone.Utils.Destroyed)
 local Links = require(ReplicatedStorage.QuickZone.Core.Links)
 local Occupancy = require(ReplicatedStorage.QuickZone.Core.Occupancy)
 local Registry = require(ReplicatedStorage.QuickZone.Core.Registry)
-local Routing = require(ReplicatedStorage.QuickZone.Core.Routing)
+local Scheduler = require(ReplicatedStorage.QuickZone.Core.Scheduler)
 local ZoneShapes = require(ReplicatedStorage.QuickZone.Core.ZoneShapes)
 local Zone = QuickZone.Zone
 local Group = QuickZone.Group
@@ -3007,14 +3007,14 @@ return function(Tiniest: Tiniest)
 			local group = Group.new({ entities = { entity }, autoClean = false })
 			local observer = Observer.new({ groups = { group }, updateRate = rateOfNoOtherTest, safety = false })
 			QuickZone:update(1)
-			local hadBucket = Routing.buckets[rateOfNoOtherTest] ~= nil
+			local hadBucket = Scheduler.buckets[rateOfNoOtherTest] ~= nil
 
 			group:remove(entity)
 			QuickZone:update(1)
 
 			Expect(hadBucket).is(true)
-			Expect(Routing.buckets[rateOfNoOtherTest]).is(nil)
-			Expect(table.find(Routing.bucketList, rateOfNoOtherTest)).is(nil)
+			Expect(Scheduler.buckets[rateOfNoOtherTest]).is(nil)
+			Expect(table.find(Scheduler.bucketList, rateOfNoOtherTest)).is(nil)
 
 			observer:destroy()
 			group:destroy()

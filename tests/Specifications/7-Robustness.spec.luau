@@ -15,7 +15,7 @@ local Types = require(ReplicatedStorage.QuickZone.Types)
 local Entities = require(ReplicatedStorage.QuickZone.Core.Entities)
 local Occupancy = require(ReplicatedStorage.QuickZone.Core.Occupancy)
 local Registry = require(ReplicatedStorage.QuickZone.Core.Registry)
-local Routing = require(ReplicatedStorage.QuickZone.Core.Routing)
+local Scheduler = require(ReplicatedStorage.QuickZone.Core.Scheduler)
 local ZoneShapes = require(ReplicatedStorage.QuickZone.Core.ZoneShapes)
 local Zone = QuickZone.Zone
 local Group = QuickZone.Group
@@ -1572,7 +1572,7 @@ return function(Tiniest: Tiniest)
 				QuickZone:update(1)
 				QuickZone:update(1)
 
-				Expect(Routing.buckets[rateOfNoOtherTest][1]).is(trigger)
+				Expect(Scheduler.buckets[rateOfNoOtherTest][1]).is(trigger)
 				Expect(table.concat(events, ' ')).is('')
 				Expect(lowObserver:getZoneOfEntity(entity) ~= nil).is_true()
 			end)
@@ -1606,10 +1606,10 @@ return function(Tiniest: Tiniest)
 				QuickZone:update(1)
 
 				local data = Entities.entityData[first]
-				Routing.leaveBucket(first, data)
-				Routing.leaveBucket(first, data)
+				Scheduler.leaveBucket(first, data)
+				Scheduler.leaveBucket(first, data)
 
-				local bucket = Routing.buckets[rateOfNoOtherTest]
+				local bucket = Scheduler.buckets[rateOfNoOtherTest]
 				Expect(data.bucketIndex).is(0)
 				Expect(#bucket).is(1)
 				Expect(bucket[1]).is(second)
@@ -1651,7 +1651,7 @@ return function(Tiniest: Tiniest)
 							QuickZone:rebuild()
 						end
 					end)
-					local bucket = Routing.buckets[rateOfNoOtherTest] :: { { Position: Vector3 } }
+					local bucket = Scheduler.buckets[rateOfNoOtherTest] :: { { Position: Vector3 } }
 					bucket[1].Position = target
 					bucket[2].Position = position
 					for _ = 1, 3 do
