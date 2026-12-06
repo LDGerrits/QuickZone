@@ -14,10 +14,10 @@ local Groups = require(script.Core.Groups)
 local References = require(script.Core.References)
 local Registry = require(script.Core.Registry)
 local Scheduler = require(script.Core.Scheduler)
+local Visualizer = require(script.Core.Visualizer)
 local ZoneShapes = require(script.Core.ZoneShapes)
 local Log = require(script.Utils.Log)
-local Visualizer = require(script.Visualizer)
-local WorldQueries = require(script.Classes.WorldQueries)
+local WorldQueries = require(script.API.WorldQueries)
 
 local isPlayer = References.isPlayer
 
@@ -34,9 +34,9 @@ export type Group<T> = Types.Group<T>
 export type Entity = Types.Entity
 
 local QuickZone = {
-	Zone = require(script.Classes.Zone) :: Types.ZoneClass,
-	Observer = require(script.Classes.Observer) :: Types.ObserverClass,
-	Group = require(script.Classes.Group) :: Types.GroupClass,
+	Zone = require(script.API.Zone) :: Types.ZoneClass,
+	Observer = require(script.API.Observer) :: Types.ObserverClass,
+	Group = require(script.API.Group) :: Types.GroupClass,
 }
 
 --[=[ 
