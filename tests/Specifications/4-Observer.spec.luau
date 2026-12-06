@@ -12,7 +12,7 @@ local Util = require(TestFolder.Util)
 local QuickZone = require(ReplicatedStorage.QuickZone)
 local Destroyed = require(ReplicatedStorage.QuickZone.Utils.Destroyed)
 local Links = require(ReplicatedStorage.QuickZone.Core.Links)
-local Memberships = require(ReplicatedStorage.QuickZone.Core.Memberships)
+local Occupancy = require(ReplicatedStorage.QuickZone.Core.Occupancy)
 local Registry = require(ReplicatedStorage.QuickZone.Core.Registry)
 local Routing = require(ReplicatedStorage.QuickZone.Core.Routing)
 local ZoneShapes = require(ReplicatedStorage.QuickZone.Core.ZoneShapes)
@@ -2990,7 +2990,7 @@ return function(Tiniest: Tiniest)
 			observer:detach(zone)
 			QuickZone:update(1)
 
-			Expect(Memberships.zoneOccupants[zone:getId()]).is(nil)
+			Expect(Occupancy.zoneOccupants[zone:getId()]).is(nil)
 
 			observer:destroy()
 			group:destroy()
@@ -3049,7 +3049,7 @@ return function(Tiniest: Tiniest)
 			end
 
 			for _, zone in zones do
-				Expect(Memberships.zoneOccupants[zone:getId()]).is(nil)
+				Expect(Occupancy.zoneOccupants[zone:getId()]).is(nil)
 			end
 
 			for _, object in cleanups do
@@ -3074,11 +3074,11 @@ return function(Tiniest: Tiniest)
 			QuickZone:update(1)
 			Expect(observer:getZoneOfEntity(entity)).is(second)
 
-			Expect(Memberships.zoneOccupants[first:getId()]).is(nil)
-			Expect(Memberships.zoneOccupants[second:getId()]).is(1)
+			Expect(Occupancy.zoneOccupants[first:getId()]).is(nil)
+			Expect(Occupancy.zoneOccupants[second:getId()]).is(1)
 
 			observer:destroy()
-			Expect(Memberships.zoneOccupants[second:getId()]).is(nil)
+			Expect(Occupancy.zoneOccupants[second:getId()]).is(nil)
 
 			group:destroy()
 			first:destroy()

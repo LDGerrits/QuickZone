@@ -4,7 +4,7 @@ local Types = require(script.Parent.Parent.Types)
 local Entities = require(script.Parent.Entities)
 local GroupPresence = require(script.Parent.GroupPresence)
 local Links = require(script.Parent.Links)
-local Memberships = require(script.Parent.Memberships)
+local Occupancy = require(script.Parent.Occupancy)
 local Registry = require(script.Parent.Registry)
 local Routing = require(script.Parent.Routing)
 local ZoneShapes = require(script.Parent.ZoneShapes)
@@ -24,11 +24,11 @@ local function disconnectFromGroup(observerId: number, groupId: number)
 		Routing.recheck(entity)
 
 		local observer = observers[observerId]
-		if observer and observer.enabled and Memberships.isSubscribed(entity, observerId) then
+		if observer and observer.enabled and Occupancy.isSubscribed(entity, observerId) then
 			continue
 		end
 
-		Memberships.exit(observerId, entity, data)
+		Occupancy.exit(observerId, entity, data)
 	end
 end
 
@@ -84,7 +84,7 @@ function Wiring.removeZone(zone: Types.InternalZone)
 	for _, observerId in (Links.detachAll(slot) or {}) :: { number } do
 		Routing.changeZoneCount(observerId, isDynamic, -1)
 	end
-	Memberships.leaveZone(id)
+	Occupancy.leaveZone(id)
 
 	Destroyed.fireCallbacks(zone.onDestroyCallbacks)
 
@@ -94,11 +94,11 @@ end
 
 function Wiring.destroyZones(zoneIds: { number }, destroy: () -> ())
 	for _, id in zoneIds do
-		Memberships.setZoneDestroying(id, true)
+		Occupancy.setZoneDestroying(id, true)
 	end
 	destroy()
 	for _, id in zoneIds do
-		Memberships.setZoneDestroying(id, false)
+		Occupancy.setZoneDestroying(id, false)
 	end
 end
 
@@ -125,7 +125,7 @@ end
 function Wiring.removeObserver(observer: Types.InternalObserver)
 	local observerId = observer.id
 	Wiring.setEnabled(observerId, false)
-	Memberships.exitObserver(observer)
+	Occupancy.exitObserver(observer)
 
 	Routing.rerouteObserver(observerId)
 	Links.unsubscribeAll(observerId)

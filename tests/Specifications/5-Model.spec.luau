@@ -17,7 +17,7 @@ local Entities = require(ReplicatedStorage.QuickZone.Core.Entities)
 local GroupPresence = require(ReplicatedStorage.QuickZone.Core.GroupPresence)
 local Links = require(ReplicatedStorage.QuickZone.Core.Links)
 local Groups = require(ReplicatedStorage.QuickZone.Core.Groups)
-local Memberships = require(ReplicatedStorage.QuickZone.Core.Memberships)
+local Occupancy = require(ReplicatedStorage.QuickZone.Core.Occupancy)
 local Registry = require(ReplicatedStorage.QuickZone.Core.Registry)
 local Routing = require(ReplicatedStorage.QuickZone.Core.Routing)
 local ZoneShapes = require(ReplicatedStorage.QuickZone.Core.ZoneShapes)
@@ -1759,7 +1759,7 @@ local function snapshotState(): { [string]: { [any]: true } }
 		GroupPresence = GroupPresence,
 		Links = Links,
 		Groups = Groups,
-		Memberships = Memberships,
+		Occupancy = Occupancy,
 		Registry = Registry,
 		Routing = Routing,
 		ZoneShapes = ZoneShapes,
