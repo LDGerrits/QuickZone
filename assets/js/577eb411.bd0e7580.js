@@ -1,1 +1,0 @@
-"use strict";(self.webpackChunkdocs=self.webpackChunkdocs||[]).push([[475],{4410:e=>{e.exports=JSON.parse('{"sourceUrl":"https://github.com/LDgerrits/QuickZone/blob/main","baseUrl":"/QuickZone/","classOrder":["QuickZone","Zone","Observer","Group"],"apiCategories":[]}')}}]);
