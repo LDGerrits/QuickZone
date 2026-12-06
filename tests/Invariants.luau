@@ -3,7 +3,6 @@ local ReplicatedStorage = game:GetService('ReplicatedStorage')
 
 local QuickZoneFolder = ReplicatedStorage.QuickZone
 local Entities = require(QuickZoneFolder.Core.Entities)
-local Links = require(QuickZoneFolder.Core.Links)
 local Occupancy = require(QuickZoneFolder.Core.Occupancy)
 local Registry = require(QuickZoneFolder.Core.Registry)
 local Scheduler = require(QuickZoneFolder.Core.Scheduler)
@@ -90,7 +89,7 @@ function Invariants.check(): string?
 
 	local staticCount = {} :: { [number]: number }
 	local dynamicCount = {} :: { [number]: number }
-	for slot, attached in Links.slotObservers do
+	for slot, attached in Registry.slotObservers do
 		if not zoneSlots[slot] then
 			problem(`slot {slot} has observers but no zone`)
 		end
@@ -107,16 +106,16 @@ function Invariants.check(): string?
 			counts[observerId] = (counts[observerId] or 0) + 1
 		end
 		local sole = if #attached == 1 then attached[1] else nil
-		if Links.slotSoleObserver[slot] ~= sole then
-			problem(`slot {slot} caches sole observer {Links.slotSoleObserver[slot]}, expected {sole}`)
+		if Registry.slotSoleObserver[slot] ~= sole then
+			problem(`slot {slot} caches sole observer {Registry.slotSoleObserver[slot]}, expected {sole}`)
 		end
-		if (sole ~= nil) ~= rawequal(attached, Links.soleLists[attached[1]]) then
+		if (sole ~= nil) ~= rawequal(attached, Registry.soleLists[attached[1]]) then
 			problem(
 				`slot {slot} has a list of {#attached} that is {if sole then 'not ' else ''}its observer's shared list`
 			)
 		end
 	end
-	for observerId, list in Links.soleLists do
+	for observerId, list in Registry.soleLists do
 		if not observers[observerId] then
 			problem(`observer {observerId} has a shared list after it was destroyed`)
 		end
@@ -124,8 +123,8 @@ function Invariants.check(): string?
 			problem(`observer {observerId} has a shared list that changed`)
 		end
 	end
-	for slot in Links.slotSoleObserver do
-		if not Links.slotObservers[slot] then
+	for slot in Registry.slotSoleObserver do
+		if not Registry.slotObservers[slot] then
 			problem(`slot {slot} caches a sole observer without an observer list`)
 		end
 	end

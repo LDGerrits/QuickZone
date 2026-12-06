@@ -14,7 +14,6 @@ local Config = require(script.Parent.Parent.Config)
 local Callbacks = require(script.Parent.Parent.Core.Callbacks)
 local Entities = require(script.Parent.Parent.Core.Entities)
 local GroupPresence = require(script.Parent.Parent.Core.GroupPresence)
-local Links = require(script.Parent.Parent.Core.Links)
 local Registry = require(script.Parent.Parent.Core.Registry)
 local Scheduler = require(script.Parent.Parent.Core.Scheduler)
 local Wiring = require(script.Parent.Parent.Core.Wiring)
@@ -30,10 +29,10 @@ local isPlayer = Entities.isPlayer
 local checkCallback = Log.checkCallback
 local leavesAtPoint = ZoneShapes.leavesAtPoint
 local leafHitContains = ZoneShapes.leafHitContains
-local isAttached = Links.isAttached
+local isAttached = Registry.isAttached
 
 local IS_CLIENT = RunService:IsClient()
-local slotObservers = Links.slotObservers
+local slotObservers = Registry.slotObservers
 local queryHits = {} :: { number }
 
 local function isLiveZone(zone: any): boolean
@@ -1133,7 +1132,7 @@ function Observer.iterGroups(self: Types.InternalObserver): () -> Types.Group?
 	return function(): Types.Group?
 		while true do
 			local _, group = nextGroup()
-			if not group or Links.subscribes(observerId, group.id) then
+			if not group or Registry.subscribes(observerId, group.id) then
 				return group
 			end
 		end

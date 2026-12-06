@@ -11,7 +11,6 @@ local Util = require(TestFolder.Util)
 
 local QuickZone = require(ReplicatedStorage.QuickZone)
 local Destroyed = require(ReplicatedStorage.QuickZone.Utils.Destroyed)
-local Links = require(ReplicatedStorage.QuickZone.Core.Links)
 local Occupancy = require(ReplicatedStorage.QuickZone.Core.Occupancy)
 local Registry = require(ReplicatedStorage.QuickZone.Core.Registry)
 local Scheduler = require(ReplicatedStorage.QuickZone.Core.Scheduler)
@@ -2712,7 +2711,7 @@ return function(Tiniest: Tiniest)
 			local observer = Observer.new({ zones = { zone }, groups = {} })
 			observer:destroy()
 
-			Expect(Links.slotObservers[(zone :: any).slot]).is(nil)
+			Expect(Registry.slotObservers[(zone :: any).slot]).is(nil)
 			zone:destroy()
 		end)
 
@@ -2721,8 +2720,8 @@ return function(Tiniest: Tiniest)
 			local zoneB = Zone.new({ cframe = CFrame.new(9100, 0, 9500), size = Vector3.one * 10 })
 			local observer = Observer.new({ zones = { zoneA, zoneB }, groups = {} })
 
-			local listA = Links.slotObservers[(zoneA :: any).slot]
-			local listB = Links.slotObservers[(zoneB :: any).slot]
+			local listA = Registry.slotObservers[(zoneA :: any).slot]
+			local listB = Registry.slotObservers[(zoneB :: any).slot]
 			Expect(listA ~= nil and rawequal(listA, listB)).is(true)
 
 			observer:destroy()

@@ -5,7 +5,6 @@
 
 local Callbacks = require(script.Parent.Callbacks)
 local Entities = require(script.Parent.Entities)
-local Links = require(script.Parent.Links)
 local Registry = require(script.Parent.Registry)
 local ZoneShapes = require(script.Parent.ZoneShapes)
 local Types = require(script.Parent.Parent.Types)
@@ -15,7 +14,7 @@ local entityData = Entities.entityData
 local entityToReference = Entities.entityToReference
 local groups = Registry.groups
 local observers = Registry.observers
-local isAttached = Links.isAttached
+local isAttached = Registry.isAttached
 local zoneIdToZoneObj = Registry.zoneIdToZoneObj
 local zoneSlotIds = ZoneShapes.zoneSlotIds
 local staleSlots = ZoneShapes.staleSlots
@@ -52,7 +51,7 @@ local function removeOccupant(zoneId: number)
 end
 
 function Occupancy.bringsIn(groupId: number, entity: Types.Entity, observerId: number): boolean
-	return Entities.isIn(entity, groupId) and Links.subscribes(observerId, groupId)
+	return Entities.isIn(entity, groupId) and Registry.subscribes(observerId, groupId)
 end
 
 function Occupancy.isSubscribed(entity: Types.Entity, observerId: number): boolean
